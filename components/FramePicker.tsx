@@ -2,7 +2,7 @@
 
 import { useState, type CSSProperties } from "react";
 import { ZoomIn } from "lucide-react";
-import { getFrame } from "@/lib/frames";
+import { getFrame, getFrameOption } from "@/lib/frames";
 import { composePrint } from "@/lib/layout";
 import type { FramedPhoto, Rect } from "@/lib/types";
 import { filledSlots } from "@/lib/photos";
@@ -57,7 +57,7 @@ export function FramePicker({ index, close }: { index: number; close: () => void
       <FrameLibrary initial={frame.mask} current={current} favorites={favorites} setCurrent={setCurrent} />
     </div>
     <div className="modal-footer">
-      {count > 1 && <label className="frame-all">
+      {count > 1 && (!current || getFrameOption(current.id)) && <label className="frame-all">
         <input type="checkbox" checked={all} onChange={event => setAll(event.target.checked)} />
         Apply to all {count} photos
       </label>}

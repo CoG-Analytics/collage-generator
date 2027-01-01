@@ -152,8 +152,6 @@ export const frames: FrameMask[] = [
     ["stamp", "Postage stamp", postage, 0, "mail postcard perforated"],
     ["ticket", "Ticket stub", "M0 0H100V37C86 37 86 63 100 63V100H0V63C14 63 14 37 0 37Z", 0, "cinema admission"],
     ["tag", "Gift tag", "M19 0H100V100H19L0 75V25Z" + punch(13,50,4.8), 1.4, "label luggage"],
-    ["scallop", "Scalloped edge", paperEdge(8, 4, true), 0, "lace scallops"],
-    ["zigzag", "Zigzag", paperEdge(16, 2, false), 0, "pinking shears serrated"],
     ["torn", "Torn paper", tornPaper(), 0, "ripped deckled rough"],
     ["film", "Film strip", film, 0, "movie negative perforations"],
     ["notebook", "Notebook", notebook, .8, "journal punch holes"],
@@ -232,6 +230,13 @@ export const frames: FrameMask[] = [
 ];
 
 const byId = new Map(frames.map(frame => [frame.id, frame]));
-export const getFrame = (id?: string) => id ? byId.get(id) : undefined;
+export const getFrameOption = (id: string) => byId.get(id);
+
+// Keep existing prints and saved layouts pixel-identical without offering these masks again.
+const legacyFrames = collection("Paper", [
+  ["scallop", "Scalloped edge", paperEdge(8, 4, true)],
+  ["zigzag", "Zigzag", paperEdge(16, 2, false)],
+]);
+export const getFrame = (id?: string) => id ? getFrameOption(id) ?? legacyFrames.find(frame => frame.id === id) : undefined;
 export const framePath = (frame: FrameMask, aspect = frame.aspect || 4 / 3) =>
   typeof frame.path === "function" ? frame.path(aspect) : frame.path;

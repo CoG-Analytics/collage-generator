@@ -2,7 +2,7 @@
 
 import { memo, useState, type KeyboardEvent } from "react";
 import { Check, Heart, Search } from "lucide-react";
-import { framePath, frames, getFrame, type FrameMask } from "@/lib/frames";
+import { framePath, frames, getFrameOption, type FrameMask } from "@/lib/frames";
 import { IconButton } from "./Controls";
 
 const categories = ["All frames", "Favorites", ...new Set(frames.map(frame => frame.category))];
@@ -13,7 +13,7 @@ const favoriteKey = "cog-studio-favorite-frames";
 function loadFavorites(): string[] {
   try {
     const ids: unknown = JSON.parse(localStorage.getItem(favoriteKey) || "[]");
-    if (Array.isArray(ids)) return ids.filter(id => typeof id === "string" && getFrame(id));
+    if (Array.isArray(ids)) return ids.filter(id => typeof id === "string" && getFrameOption(id));
   } catch { /* Browsing works with local storage disabled. */ }
   return [];
 }
@@ -21,7 +21,7 @@ function loadFavorites(): string[] {
 export function useFrameFavorites() {
   const [favorites, setFavorites] = useState(loadFavorites);
   function favoriteButton(current?: FrameMask) {
-    if (!current) return null;
+    if (!current || !getFrameOption(current.id)) return null;
     const liked = favorites.includes(current.id);
     const toggle = () => {
       const next = liked ? favorites.filter(id => id !== current.id) : [current.id, ...favorites];
@@ -44,7 +44,7 @@ function choices(category: string, query: string, favorites: string[], initial?:
   const result: (FrameMask | undefined)[] = [];
   if (all && (!search || ["none", "no frame", "rectangle", "remove", "clear"].includes(search))) result.push(undefined);
   for (const id of new Set(candidates)) {
-    const frame = getFrame(id);
+    const frame = getFrameOption(id);
     if (!frame) continue;
     const text = [frame.name, frame.category, frame.keywords].join(" ").toLowerCase();
     if (frame.id === "type-" + search || frame.name.toLowerCase() === search) result.unshift(frame);

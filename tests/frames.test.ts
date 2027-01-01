@@ -3,8 +3,9 @@ import { frameStyleAt } from "../lib/templates";
 import assert from "node:assert/strict";
 import test from "node:test";
 import sharp from "sharp";
-import { frames, framePath, getFrame } from "../lib/frames";
+import { frames, framePath, getFrame, getFrameOption } from "../lib/frames";
 import { sampleProject } from "../lib/constants";
+import type { Project } from "../lib/types";
 import { placement } from "../lib/layout";
 import { useCollageStore } from "../store/useCollageStore";
 
@@ -14,6 +15,7 @@ test("each frame is addressable, non-empty and contained inside its slot", async
   const contours = new Set<string>();
   for (const frame of frames) {
     assert.equal(getFrame(frame.id), frame);
+    assert.equal(getFrameOption(frame.id), frame);
     contours.add(framePath(frame) + ":" + frame.aspect);
     for (const ratio of typeof frame.path === "function" ? [.25, .75, 1, 1.6, 4] : [1]) {
       const path = framePath(frame, ratio);
@@ -33,6 +35,30 @@ test("each frame is addressable, non-empty and contained inside its slot", async
     }
   }
   assert.equal(contours.size, frames.length);
+});
+
+test("retired paper edges still render and allow crop edits only on existing frames", () => {
+  const state = useCollageStore.getState;
+  for (const mask of ["zigzag", "scallop"]) {
+    assert(!frames.some(frame => frame.id === mask));
+    assert.equal(getFrameOption(mask), undefined);
+    const project: Project = sampleProject();
+    const sheet = project.prints[0];
+    sheet.frameStyles = {0: {mask}};
+    const photo = sheet.photos[0]!;
+    assert.equal(placement({...photo,mask}, {x:0,y:0,width:600,height:400}).frame?.id, mask);
+    state().setProject(project);
+    state().setFrame(1,mask);
+    state().setFrame(0,mask,{all:true});
+    assert.equal(state().project,project);
+    const crop = {...photo.crop, zoom:2};
+    state().setFrame(0,mask,{crop});
+    const edited = state().project.prints[0];
+    assert.equal(edited.photos[0]?.crop, crop);
+    assert.equal(frameStyleAt(edited,0).mask, mask);
+    state().setFrame(0,"stamp");
+    assert.equal(frameStyleAt(state().project.prints[0],0).mask,"stamp");
+  }
 });
 
 test("framed crops cover the mask at the extremes of travel and never distort the source", () => {

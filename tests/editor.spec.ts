@@ -181,6 +181,30 @@ test("project changes, duplicate photos, and favorites persist locally", async (
   await expect(button(page,"Download")).toBeDisabled();
 });
 
+test("old favorites cannot put retired paper edges back in either frame library", async ({page}) => {
+  await start(page);
+  await openSample(page);
+  await page.evaluate(() => localStorage.setItem("cog-studio-favorite-frames", JSON.stringify(["scallop","zigzag","stamp"])));
+  const library = page.locator(".frame-library");
+  const category = library.getByLabel("Frame category");
+  const tiles = library.locator(".frame-tile");
+  const check = async () => {
+    await expect(tiles).toHaveCount(frames.length+1);
+    await category.selectOption("Paper");
+    await expect(library.getByRole("button",{name:/Zigzag|Scalloped edge/})).toHaveCount(0);
+    await expect(library.getByRole("button",{name:/Postage stamp/})).toBeVisible();
+    await category.selectOption("Favorites");
+    await expect(tiles).toHaveCount(1);
+    await expect(tiles.first()).toHaveAccessibleName(/Postage stamp/);
+  };
+  await button(page,"Edit photo 1").click();
+  await button(page,"Change frame").click();
+  await check();
+  await button(page,"Cancel").click();
+  await button(page,"Edit layout").click();
+  await check();
+});
+
 test("frames preview, cancel, search, keyboard navigation and batch edits stay reversible", async ({ page }) => {
   await start(page);
   await openSample(page);

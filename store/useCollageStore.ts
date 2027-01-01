@@ -5,7 +5,7 @@ import { blankPrint, makeId, newProject, resetCrop } from "@/lib/constants";
 import { customLayout, frameStyleAt, frameStyle, getLayout, withMask } from "@/lib/templates";
 import { applyDesign, designFrom, placements, templateFrom, type Design } from "@/lib/design";
 import { clamp } from "@/lib/layout";
-import { getFrame } from "@/lib/frames";
+import { getFrameOption } from "@/lib/frames";
 import { capacity, fillPlan, onPrint, putAt, unusedPhotos, visiblePhotos, withPicture } from "@/lib/photos";
 import type { Crop, FrameTemplate, PhotoPlacement, PrintSheet, Project, LibraryPhoto } from "@/lib/types";
 
@@ -253,7 +253,9 @@ export const useCollageStore = create<Editor>((set, get) => ({
   setFrame: (index, mask, { all, crop } = {}) => {
     const { project, page, commit } = get();
     const active = project.prints[page];
-    if (!onPrint(active, index) || (mask !== undefined && !getFrame(mask))) return;
+    if (!onPrint(active, index)) return;
+    // An older print can keep its original mask while the photo is cropped.
+    if (mask !== undefined && !getFrameOption(mask) && (all || mask !== frameStyleAt(active,index).mask)) return;
     const prints = project.prints.map((sheet, p) => {
       if (!all && p !== page) return sheet;
       const frameStyles = { ...sheet.frameStyles };
