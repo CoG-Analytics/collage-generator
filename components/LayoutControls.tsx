@@ -1,11 +1,11 @@
 "use client";
 
-import { useState } from "react";
-import { ChevronDown, Link2, RectangleHorizontal, Shapes, Unlink2 } from "lucide-react";
+import { useId, useState } from "react";
+import { ChevronDown, Link2, Minus, Plus, RectangleHorizontal, Shapes, Unlink2 } from "lucide-react";
 import { DPI } from "@/lib/constants";
 import { getFrame } from "@/lib/frames";
 import { frameAngle } from "@/lib/templates";
-import { type DraftSlot, type gridLimits } from "@/lib/design";
+import { resizeCells, type DraftSlot, type gridLimits } from "@/lib/design";
 import type { Rect } from "@/lib/types";
 import { IconButton, Modal } from "./Controls";
 import { FrameIcon, FrameLibrary, type useFrameFavorites } from "./FrameLibrary";
@@ -109,6 +109,56 @@ export function Measurements({ rect, locked, toggle, set }: {
   </div>;
 }
 
+function GridCount({ axis, value, min, max, change }: {
+  axis: "column" | "row"; value: number; min: number; max: number; change: (value: number) => void;
+}) {
+  const id = useId();
+  const [entry,setEntry] = useState<string | null>(null);
+  const step = (amount: number, start = value) => {
+    const next = (Number.isInteger(start) && start >= min && start <= max ? start : value) + amount;
+    if (next < min || next > max) return;
+    setEntry(null);
+    if (next !== value) change(next);
+  };
+  return <div className="grid-count">
+    <label htmlFor={id}>{axis === "column" ? "Columns" : "Rows"}</label>
+    <div className="grid-stepper">
+      <IconButton label={"Remove " + axis} disabled={value <= min} onClick={() => step(-1)}><Minus /></IconButton>
+      <input id={id} type="number" inputMode="numeric" min={min} max={max} value={entry ?? value}
+        onFocus={e => e.target.select()} onChange={e => setEntry(e.target.value)}
+        onKeyDown={e => {
+          if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+            e.preventDefault();
+            step(e.key === "ArrowUp" ? 1 : -1,e.currentTarget.valueAsNumber);
+          } else if (e.key === "Enter" || e.key === "Escape") {
+            e.preventDefault();
+            if (e.key === "Escape") e.currentTarget.value = String(value);
+            e.currentTarget.blur();
+          }
+        }}
+        onBlur={e => {
+          const next = e.currentTarget.valueAsNumber;
+          setEntry(null);
+          if (Number.isInteger(next) && next >= min && next <= max && next !== value) change(next);
+        }} />
+      <IconButton label={"Add " + axis} disabled={value >= max} onClick={() => step(1)}><Plus /></IconButton>
+    </div>
+  </div>;
+}
+
+export function GridCounts({ grid, limits, maxCount, change }: {
+  grid: NonNullable<DraftSlot["grid"]>; limits: ReturnType<typeof gridLimits>; maxCount: number;
+  change: (columns: number, rows: number) => void;
+}) {
+  const {columns,rows} = grid;
+  return <div className="grid-counts" role="group" aria-label="Grid dimensions">
+    <GridCount axis="column" value={columns} min={rows === 1 ? 2 : 1}
+      max={Math.min(limits.columns,Math.floor(maxCount / rows))} change={value => change(value,rows)} />
+    <GridCount axis="row" value={rows} min={columns === 1 ? 2 : 1}
+      max={Math.min(limits.rows,Math.floor(maxCount / columns))} change={value => change(columns,value)} />
+  </div>;
+}
+
 const columnsText = (n: number) => n === 1 ? "1 column" : n + " columns";
 const rowsText = (n: number) => n === 1 ? "1 row" : n + " rows";
 export function GridChoice({ limits, frame, maxCount, change, blank, close }: {
@@ -123,6 +173,7 @@ export function GridChoice({ limits, frame, maxCount, change, blank, close }: {
   const group = frame?.grid;
   const [[cols,rows],setSize] = useState(group && available(group.columns,group.rows) ?
     [group.columns,group.rows] : available(2,1) ? [2,1] : [1,2]);
+  const preview = !whole && group ? resizeCells(group,cols,rows).cells : undefined;
   return <Modal title="Grid" className="grid-choice" onClose={close}>
     {frame && <div className="grid-scope" role="group" aria-label="Apply grid to">
       <button aria-pressed={!whole} disabled={!canDivide} onClick={() => {
@@ -135,7 +186,7 @@ export function GridChoice({ limits, frame, maxCount, change, blank, close }: {
       {Array.from({length:36}, (_, i) => {
         const x=i%6+1, y=Math.floor(i/6)+1;
         const label = columnsText(x) + ", " + rowsText(y);
-        const style = whole ? undefined : group?.cells[(y-1)*cols+x-1] ?? group?.cells[0] ?? frame;
+        const style = whole ? undefined : preview?.[(y-1)*cols+x-1] ?? frame;
         const mask = getFrame(style?.mask);
         return <button key={i} title={label} aria-label={label} data-fill={x<=cols && y<=rows}
           disabled={!available(x,y)}

@@ -56,8 +56,10 @@ test("group reconfiguration restores each group's own hidden photos and crops af
   draft = repeat(grouped,designFrom(grouped),0,2,1);
   draft = repeat(grouped,draft,2,1,2);
   const small = save(grouped,draft);
-  assert.deepEqual(composePrint(small).frames.map(f => f.photo),[0,1,4,5,6].map(i=>grouped.photos[i]));
-  assert.deepEqual(small.gridReserves,[2,0,2]);
+  assert.deepEqual(composePrint(small).frames.map(f => f.photo),[0,1,4,5,7].map(i=>grouped.photos[i]));
+  assert.deepEqual(small.gridReserves,[
+    [{row:1,column:0},{row:1,column:1}],0,[{row:0,column:1},{row:1,column:1}]
+  ]);
   assert.doesNotMatch(JSON.stringify(small.custom),/gridReserves|spare|crop|photo|from/);
   assert.equal(blankPrint(small).gridReserves,undefined);
   // Grow only the second grid. Its earlier placements must not come from the first one.
@@ -162,4 +164,52 @@ test("a very thin quarter-turn cannot force a gap reduction on unrelated frames"
   draft.slots[0].frameRotation = 90;
   assert.ok(designGeometry(sheet,draft).visible.rects[0].height < 30);
   assert.equal(repeat(sheet,draft,0,2,1),draft);
+});
+
+test("editing a single grid axis preserves coordinates and restores hidden cells even in a different order", () => {
+  const sheet = sampleProject().prints[0];
+  const filled = save(sheet, gridDesign(designFrom(sheet),3,3));
+  filled.photos = sampleProject().prints.flatMap(print => print.photos);
+  filled.photos[5]!.crop = {...filled.photos[5]!.crop,zoom:2.4,rotation:90};
+  filled.frameStyles = {2:{mask:"arch"},5:{mask:"circle"},6:{mask:"heart"},8:{mask:"flower"}};
+  const resize = (print: PrintSheet, x: number, y: number) =>
+    save(print,repeat(print,designFrom(print),0,x,y));
+  const sources = (print: PrintSheet) => composePrint(print).frames.map(frame=>frame.photo?.id);
+  const ids = sources(filled);
+  const added = resize(filled,4,3);
+  assert.deepEqual(sources(added),[ids[0],ids[1],ids[2],undefined,ids[3],ids[4],ids[5],undefined,ids[6],ids[7],ids[8],undefined]);
+  const narrow = resize(filled,2,3);
+  assert.deepEqual(sources(narrow),[ids[0],ids[1],ids[3],ids[4],ids[6],ids[7]]);
+  const small = resize(narrow,2,2);
+  assert.deepEqual(sources(small),[ids[0],ids[1],ids[3],ids[4]]);
+  const wide = resize(structuredClone(small),3,2);
+  assert.deepEqual(sources(wide),ids.slice(0,6));
+  assert.equal(wide.photos[5]?.crop.zoom,2.4);
+  assert.equal(composePrint(wide).frames[5].mask,"circle");
+  assert.deepEqual(composePrint(resize(wide,3,3)),composePrint(filled));
+  assert.doesNotMatch(JSON.stringify(small.custom),/gridReserves|position|photo|source|crop/);
+});
+
+test("a grid saved with legacy counts can still restore its hidden photos", () => {
+  const sheet = sampleProject().prints[0];
+  const small = save(sheet,gridDesign(designFrom(sheet),2,1));
+  small.gridReserves = [1];
+  const expanded = save(small,repeat(small,designFrom(small),0,3,1));
+  assert.deepEqual(expanded.photos,sheet.photos);
+});
+
+test("rotating a reduced grid rotates the hidden cells with their original row or column", () => {
+  const sheet = sampleProject().prints[0];
+  const full = gridDesign(designFrom(sheet),3,2);
+  full.slots[0] = changeMask(full.slots[0],"arch");
+  const print = save(sheet,full);
+  print.photos = sampleProject().prints.flatMap(p => p.photos).slice(0,6);
+  print.photos[5]!.crop = {...print.photos[5]!.crop,zoom:2};
+  const original = designFrom(print);
+  const smaller = repeat(print,original,0,2,2);
+  const turned = save(print,{...smaller,slots:[rotateObject(smaller.slots[0])]});
+  const restored = save(turned,repeat(turned,designFrom(turned),0,2,3));
+  const expected = save(print,{...original,slots:[rotateObject(original.slots[0])]});
+  assert.deepEqual(restored.photos,expected.photos);
+  assert.deepEqual(composePrint(restored),composePrint(expected));
 });

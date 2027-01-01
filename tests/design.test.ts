@@ -144,7 +144,7 @@ test("manual sizing, bounded drag and shared gutter snapping have the same outpu
   assert(Math.abs(locked.rect.width/locked.rect.height - exact.width/exact.height) < .001);
 });
 
-test("all preset layouts can be constructed with Grid and Ungroup using identical frame boundaries", () => {
+test("all preset layouts can be constructed with Grid and Separate frames using identical frame boundaries", () => {
   // For asymmetric arrangements each triple is frame index, columns, rows.
   const splits: Record<string, [number,number,number][]> = {
     left:[[1,1,2]], right:[[0,1,2]], top:[[1,2,1]], bottom:[[0,2,1]],

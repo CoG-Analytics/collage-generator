@@ -101,14 +101,19 @@ export interface Settings extends LayoutSettings {
   background: string;
 }
 
+export interface GridPosition {
+  row: number;
+  column: number;
+}
+
 export interface PrintSheet extends Settings {
   id: string;
   /** Only the untouched blank supplied by a brand-new project. */
   starter?: true;
   /** Per-print mask edits, independent of the library and its placements. */
   frameStyles?: Record<number, FrameStyle>;
-  /** Number of hidden positions reserved by each smaller grid on this print. */
-  gridReserves?: number[];
+  /** Hidden cells on this print, per grid. Earlier projects saved only the count. */
+  gridReserves?: (number | (GridPosition | null)[])[];
   /** The layout shows the first N slots. Later entries belong to this print
    * and reappear with their original edits when it has room again. */
   photos: (PhotoPlacement | null)[];

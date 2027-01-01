@@ -16,7 +16,7 @@ import { ContextMenu, type MenuPosition } from "./ContextMenu";
 import { LayoutCanvas } from "./LayoutCanvas";
 import { FramePalette } from "./FramePalette";
 import { useFrameFavorites } from "./FrameLibrary";
-import { FrameButton, FrameSelect, Measurements, ChangeFrame, GridChoice } from "./LayoutControls";
+import { FrameButton, FrameSelect, Measurements, ChangeFrame, GridChoice, GridCounts } from "./LayoutControls";
 import { nextLayoutName, type TemplateBook } from "./SavedLayouts";
 import { SpacingRows } from "./SpacingRows";
 
@@ -70,6 +70,7 @@ export function LayoutEditor({ index, blank, book, close, onSaveError }: {
   const overlaps = behind !== undefined || ahead !== undefined;
   const remaining = frameLimit - parts.flat().length;
   const limits = rect && gridLimits(rect,paper.gap);
+  const maxCount = remaining + (selectedFrame ? cellCount(selectedFrame) : 0);
   const canGrid = !selectedFrame || (!!limits && limits.columns*limits.rows > 1 && (!!grid || remaining > 0));
   const canDuplicate = !!selectedFrame && remaining >= cellCount(selectedFrame);
   const canRotate = !grid || !!limits && grid.rows <= limits.columns && grid.columns <= limits.rows;
@@ -131,11 +132,14 @@ export function LayoutEditor({ index, blank, book, close, onSaveError }: {
     const next = changeLayer(slots,selected,layer);
     if (next !== slots) change({...draft,slots:next});
   };
+  const resizeGrid = (columns: number, rows: number) => {
+    if (selected === null) return;
+    const next = gridFrame(draft,selected,columns,rows,paper);
+    if (next !== draft) change(next);
+  };
   const chooseGrid = (columns: number, rows: number, whole: boolean) => {
-    if (!whole && selected !== null) {
-      const next = gridFrame(draft,selected,columns,rows,paper);
-      if (next !== draft) change(next);
-    } else change(gridDesign(draft,columns,rows),0);
+    if (whole) change(gridDesign(draft,columns,rows),0);
+    else resizeGrid(columns,rows);
     setDialog(null);
   };
   const save = () => {
@@ -212,32 +216,15 @@ export function LayoutEditor({ index, blank, book, close, onSaveError }: {
     <button className="primary apply-design" disabled={!count || !!preview} onClick={save}>Done</button>
   </>}>
     <div className="design-workarea">
-      <div className="design-main">
-        <div className="toolbar design-tools" role="group" aria-label="Layout tools">
-          <button data-initial-focus disabled={!canGrid} onClick={() => setDialog("grid")}>
-            <Grid2X2 />Grid<ChevronDown className="chevron" />
-          </button>
-          {grid && <button className="release-grid" onClick={release}><Ungroup />Ungroup</button>}
-          {selectedFrame && <>
-            <i />
-            <FrameButton slot={selectedFrame} change={() => setDialog("frame")} />
-            <i />
-            <IconButton label={"Rotate " + subject} disabled={!canRotate} onClick={turn}><RotateCw /></IconButton>
-            <IconButton label={"Duplicate " + subject} disabled={!canDuplicate} onClick={duplicate}><Copy /></IconButton>
-            <IconButton label={"Delete " + subject} onClick={remove}><Trash2 /></IconButton>
-          </>}
-        </div>
-        <LayoutCanvas board={board} parts={parts} draft={draft} paper={paper} selected={selected} select={select}
-          locked={locked} visible={visible} preview={setPreview} commit={change} showMenu={showMenu} />
-      </div>
       <aside className="frame-inspector" aria-label="Layout settings">
         <FramePalette board={board} paper={visible} full={remaining <= 0} add={add} favorites={library.favorites} />
         {selected !== null && selectedFrame && rect ? <>
           <section className="frame-properties">
             <div className="inspector-heading">
               <FrameSelect slots={slots} index={selected} select={select} />
-              {grid && <span className="grid-size">{grid.columns} × {grid.rows}</span>}
+              {grid && <button className="release-grid" onClick={release}><Ungroup />Separate frames</button>}
             </div>
+            {grid && limits && <GridCounts grid={grid} limits={limits} maxCount={maxCount} change={resizeGrid} />}
             <Measurements rect={rect} locked={locked} toggle={() => setLocked(!locked)} set={setField} />
           </section>
           {overlaps && <section className="frame-order">
@@ -253,12 +240,29 @@ export function LayoutEditor({ index, blank, book, close, onSaveError }: {
             change({...draft,[field]:value},selected,group ? field : undefined)} done={finishGroup} />
         </section>
       </aside>
+      <div className="design-main">
+        <div className="toolbar design-tools" role="group" aria-label="Layout tools">
+          <button data-initial-focus disabled={!canGrid} onClick={() => setDialog("grid")}>
+            <Grid2X2 />Grid<ChevronDown className="chevron" />
+          </button>
+          {selectedFrame && <>
+            <i />
+            <FrameButton slot={selectedFrame} change={() => setDialog("frame")} />
+            <i />
+            <IconButton label={"Rotate " + subject} disabled={!canRotate} onClick={turn}><RotateCw /></IconButton>
+            <IconButton label={"Duplicate " + subject} disabled={!canDuplicate} onClick={duplicate}><Copy /></IconButton>
+            <IconButton label={"Delete " + subject} onClick={remove}><Trash2 /></IconButton>
+          </>}
+        </div>
+        <LayoutCanvas board={board} parts={parts} draft={draft} paper={paper} selected={selected} select={select}
+          locked={locked} visible={visible} preview={setPreview} commit={change} showMenu={showMenu} />
+      </div>
     </div>
     {menu && <ContextMenu position={menu} label="Frame actions" close={() => setMenu(undefined)}>
       <button role="menuitem" onClick={() => setDialog("frame")}><Shapes />{grid ? "Change frames" : "Change frame"}</button>
       <button role="menuitem" disabled={!canRotate} onClick={turn}><RotateCw />Rotate {subject}</button>
       <button role="menuitem" disabled={!canGrid} onClick={() => setDialog("grid")}><Grid2X2 />Grid</button>
-      {grid && <button role="menuitem" onClick={release}><Ungroup />Ungroup</button>}
+      {grid && <button role="menuitem" onClick={release}><Ungroup />Separate frames</button>}
       <button role="menuitem" disabled={!canDuplicate} onClick={duplicate}><Copy />Duplicate {subject}</button>
       {behind !== undefined && <button role="menuitem" onClick={() => layerTo(behind)}><ArrowDownToLine />Send backward</button>}
       {ahead !== undefined && <button role="menuitem" onClick={() => layerTo(ahead)}><ArrowUpToLine />Bring forward</button>}
@@ -267,7 +271,7 @@ export function LayoutEditor({ index, blank, book, close, onSaveError }: {
     {dialog === "frame" && selectedFrame && <ChangeFrame frame={selectedFrame}
       library={library} change={setMask} close={() => setDialog(null)} />}
     {dialog === "grid" && <GridChoice frame={selectedFrame} limits={limits}
-      maxCount={remaining+(selectedFrame ? cellCount(selectedFrame) : 0)} change={chooseGrid}
+      maxCount={maxCount} change={chooseGrid}
       blank={count ? () => { change(blankDesign(draft),null); setDialog(null); } : undefined}
       close={() => setDialog(null)} />}
   </Modal>;

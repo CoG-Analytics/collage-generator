@@ -53,7 +53,7 @@ test("four columns, local split, spacing and frame style survive reuse on anothe
   await click("Grid");
   await click("Whole layout");
   await click("4 columns, 1 row");
-  await click("Ungroup");
+  await click("Separate frames");
   await set(page,"Gap",.12);
   await set(page,"Border",.2);
   const paper = (await page.locator(".design-paper").boundingBox())!;
@@ -68,7 +68,7 @@ test("four columns, local split, spacing and frame style survive reuse on anothe
   await frame(page,3).click();
   await click("Grid");
   await click("1 column, 2 rows");
-  await click("Ungroup");
+  await click("Separate frames");
   await changeFrame(page,"Heart");
   await expect(page.locator(".design-target")).toHaveCount(5);
   await expect(frame(page,3).locator(".photo-mask")).toHaveCount(1);
@@ -350,7 +350,8 @@ test("the editable layout, grid, frame library and inline layout name support ke
   await page.keyboard.press("ArrowRight");
   await expect(button(page,"4 columns, 1 row")).toBeFocused();
   await page.keyboard.press("Enter");
-  await button(page,"Ungroup").press("Enter");
+  await check();
+  await button(page,"Separate frames").press("Enter");
   await expect(dialog(page).locator(".design-target")).toHaveCount(6);
   await frame(page,2).press("Enter");
   await expect(frame(page,2)).toHaveAttribute("aria-pressed","true");
@@ -384,11 +385,11 @@ test.describe("small touch screens", () => {
     await tap("Grid");
     await tap("Whole layout");
     await tap("4 columns, 1 row");
-    await tap("Ungroup");
+    await tap("Separate frames");
     await frame(page,3).tap();
     await tap("Grid");
     await tap("1 column, 2 rows");
-    await tap("Ungroup");
+    await tap("Separate frames");
     await tap("Change frame");
     await tap("Circle");
     await tap("Apply");
@@ -498,7 +499,7 @@ test("Done saves one named layout, and editing it leaves existing prints indepen
   await click("Grid");
   await click("Whole layout");
   await click("3 columns, 1 row");
-  await click("Ungroup");
+  await click("Separate frames");
   for (let i=1; i<=3; i++) {
     await frame(page,i).click();
     await changeFrame(page,"Heart");

@@ -1,15 +1,16 @@
 import { DPI, makeId } from "./constants";
 import { clamp, layerOrder, maskGeometry, printGeometry } from "./layout";
 import { frameAngle, frameStyleAt, frameStyle, grid, customLayout, layoutFor } from "./templates";
-import type { FrameGrid, FrameSpec, FrameStyle, FrameTemplate, LayoutSettings, PrintSheet, Rect } from "./types";
+import type { FrameGrid, GridPosition, FrameSpec, FrameStyle, FrameTemplate, LayoutSettings, PrintSheet, Rect } from "./types";
 
 // Drafts use the same normalized rectangles as presets. A reference to the
 // original slot keeps its photo and crop attached throughout edits. Never
 // put this index (or image data) in a reusable template.
 export type DraftCell = FrameStyle & { from?: number };
+type HiddenCell = DraftCell & { position?: GridPosition };
 export type DraftSlot = FrameSpec & {
   from?: number;
-  grid?: { columns: number; rows: number; cells: DraftCell[]; spare?: DraftCell[] };
+  grid?: { columns: number; rows: number; cells: DraftCell[]; spare?: HiddenCell[] };
 };
 export interface Design {
   slots: DraftSlot[];
@@ -139,9 +140,14 @@ export function designFrom(sheet: PrintSheet): Design {
   // The print stores reduced grids' hidden positions first, in object order.
   // These reservations never travel with a layout into another print.
   slots.forEach((slot,i) => {
-    const count = sheet.gridReserves?.[i];
-    if (slot.grid && count && Number.isInteger(count) && count > 0)
-      slot.grid.spare = hidden.splice(0,count);
+    const reserved = sheet.gridReserves?.[i];
+    if (!slot.grid || !reserved) return;
+    if (Array.isArray(reserved)) {
+      slot.grid.spare = hidden.splice(0,reserved.length).map((cell,j) =>
+        ({...cell,position:reserved[j] ?? undefined}));
+    } else if (Number.isInteger(reserved) && reserved > 0) {
+      slot.grid.spare = hidden.splice(0,reserved);
+    }
   });
   return { slots, hidden, gap: paper.gap * 100 / DPI, border: paper.border * 100 / DPI };
 }
@@ -190,7 +196,11 @@ export function applyDesign(sheet: PrintSheet, custom: FrameTemplate, draft?: De
     if (style.mask || style.frameRotation || style.maskRotation) frameStyles[index] = frameStyle(style);
   });
   while (photos.at(-1) === null) photos.pop();
-  const reserves = draft?.slots.map(slot => slot.grid?.spare?.length ?? 0);
+  const reserves = draft?.slots.map(slot => {
+    const spare = slot.grid?.spare;
+    if (!spare?.length) return 0;
+    return spare.some(cell => cell.position) ? spare.map(cell => cell.position ?? null) : spare.length;
+  });
   const gridReserves = reserves?.some(Boolean) ? reserves : undefined;
   return { layout: custom.id, custom, photos, frameStyles, gridReserves, photoSize: undefined,
     gap: custom.gap, border: custom.border };
@@ -261,6 +271,38 @@ export function minimumSize(slot: DraftSlot, gap: number) {
   return {width:columns*(minEdge+gap)-gap, height:rows*(minEdge+gap)-gap};
 }
 
+type CellGrid = NonNullable<DraftSlot["grid"]>;
+
+/** A single-axis change adds or removes cells at the right or bottom.
+ * Choosing a different arrangement on both axes reflows the positions
+ * in order, just like changing a preset. */
+export function resizeCells(group: CellGrid, columns: number, rows: number): CellGrid {
+  if (columns === group.columns && rows === group.rows) return group;
+  const style = frameStyle(group.cells[0]);
+  if (columns !== group.columns && rows !== group.rows) {
+    const previous = [...group.cells, ...(group.spare ?? []).map(cell => ({from:cell.from,...frameStyle(cell)}))];
+    const cells = Array.from({length:columns*rows},(_,i) => previous[i] ?? {...style});
+    return {columns,rows,cells,spare:previous.slice(cells.length)};
+  }
+
+  const spare = (group.spare ?? []).slice();
+  group.cells.forEach((cell,i) => {
+    const row = Math.floor(i/group.columns), column = i%group.columns;
+    if (row >= rows || column >= columns) spare.push({...cell,position:{row,column}});
+  });
+  const cells = Array.from({length:columns*rows},(_,i) => {
+    const row = Math.floor(i/columns), column = i%columns;
+    if (row < group.rows && column < group.columns) return group.cells[row*group.columns+column];
+    let at = spare.findIndex(cell => cell.position?.row === row && cell.position.column === column);
+    // Grids saved before positions were recorded only have an ordered reserve.
+    if (at < 0) at = spare.findIndex(cell => !cell.position);
+    if (at < 0) return {...style};
+    const [cell] = spare.splice(at,1);
+    return {from:cell.from,...frameStyle(cell)};
+  });
+  return {columns,rows,cells,spare};
+}
+
 // The initial box follows the visible silhouette, including a rotated or
 // inset mask. Keep a full cell's normalized edges exact at all paper sizes.
 export function gridFrame(design: Design, index: number, columns: number, rows: number, paper: Geometry) {
@@ -273,11 +315,10 @@ export function gridFrame(design: Design, index: number, columns: number, rows: 
   const limit = gridLimits(visible,paper.gap);
   if (columns > limit.columns || rows > limit.rows) return design;
   const {x,y,width,height} = visible === paper.rects[index] ? slot : toSlot(visible,paper);
-  const previous = slot.grid ? [...slot.grid.cells, ...(slot.grid.spare ?? [])] :
-    [{ from:slot.from, ...frameStyle({mask:slot.mask, maskRotation:frameAngle(slot), stretched:!!slot.mask}) }];
-  const cells = Array.from({ length:count },(_,i) => previous[i] ?? frameStyle(previous[0]));
+  const first = {from:slot.from,...frameStyle({mask:slot.mask,maskRotation:frameAngle(slot),stretched:!!slot.mask})};
+  const source = slot.grid ?? {columns:1,rows:1,cells:[first]};
   const slots = design.slots.slice();
-  slots[index] = { x,y,width,height,layer:slot.layer,grid:{ columns,rows,cells,spare:previous.slice(count) } };
+  slots[index] = { x,y,width,height,layer:slot.layer,grid:resizeCells(source,columns,rows) };
   return { ...design, slots };
 }
 
@@ -306,12 +347,18 @@ export function changeMask(slot: DraftSlot, mask?: string): DraftSlot {
 
 export function rotateObject(slot: DraftSlot): DraftSlot {
   if (!slot.grid) return {...slot, frameRotation:((slot.frameRotation ?? 0)+90)%360};
-  const { columns,rows,cells } = slot.grid;
-  const rotated = cells.map((_,i) => {
-    const cell = cells[(rows-1-i%rows)*columns+Math.floor(i/rows)];
-    return { ...cell, frameRotation:0, maskRotation:(frameAngle(cell)+90)%360, stretched:!!cell.mask };
+  const { columns,rows,cells,spare } = slot.grid;
+  const turn = (cell: DraftCell) =>
+    ({ ...cell, frameRotation:0, maskRotation:(frameAngle(cell)+90)%360, stretched:!!cell.mask });
+  const rotated = cells.map((_,i) => turn(cells[(rows-1-i%rows)*columns+Math.floor(i/rows)]));
+  const hidden = spare?.map(cell => {
+    if (!cell.position) return cell;
+    const {row,column} = cell.position;
+    // The editor only grows to the right or down. A removed bottom row
+    // becomes the next column to restore, outside the visible block.
+    return {...turn(cell),position:{row:column,column:row < rows ? rows-1-row : row}};
   });
-  return {...slot,grid:{...slot.grid,columns:rows,rows:columns,cells:rotated}};
+  return {...slot,grid:{columns:rows,rows:columns,cells:rotated,spare:hidden}};
 }
 
 export function duplicateObject(slot: DraftSlot, rect: Rect, layer: number): DraftSlot {
