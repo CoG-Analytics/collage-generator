@@ -1,105 +1,83 @@
-import { getSlotRects } from "@/lib/layout";
-import { drawImageInSlot, getFramePixelDimensions } from "@/lib/render";
-import { getTemplateById } from "@/lib/templates";
-import { ImageAsset, ProjectConfig, SlotState } from "@/lib/types";
+import { Zip, ZipPassThrough } from "fflate";
+import { DPI } from "./constants";
+import brand from "./brand.json";
+import { setPrintDensity } from "./density";
+import { canvasBlob, decode, downloadBlob } from "./image";
+import { composePrint, layerOrder, printCount } from "./layout";
+import { drawPhoto } from "./render";
+import { pictureIn } from "./photos";
+import type { Project } from "./types";
 
-interface RenderCollageOptions {
-  canvas: HTMLCanvasElement;
-  assets: ImageAsset[];
-  projectConfig: ProjectConfig;
-  slots: SlotState[];
-  targetLongestSide?: number;
-  overlaysEnabled?: boolean;
+export type Format = "jpg" | "png" | "pdf";
+
+export async function renderPrint(project: Project, page: number, format: "jpg" | "png", signal: AbortSignal) {
+  const sheet = project.prints[page];
+  const { width, height, frames } = composePrint(sheet);
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  try {
+    const ctx = canvas.getContext("2d", { alpha: false });
+    if (!ctx) throw new Error("Can’t create this print on your device.");
+    ctx.imageSmoothingQuality = "high";
+    ctx.fillStyle = sheet.background;
+    ctx.fillRect(0, 0, width, height);
+    for (const i of layerOrder(frames)) {
+      const frame = frames[i];
+      signal.throwIfAborted();
+      const photo = pictureIn(frame);
+      if (!photo) continue;
+      const { image, close } = await decode(photo.source.original);
+      try {
+        drawPhoto(ctx, image, photo, frame.rect);
+      } finally {
+        close();
+      }
+    }
+    const blob = await canvasBlob(canvas, format === "jpg" ? "image/jpeg" : "image/png");
+    return setPrintDensity(new Uint8Array(await blob.arrayBuffer()), format);
+  } finally {
+    canvas.width = canvas.height = 0;
+  }
 }
 
-export const renderCollageToCanvas = ({
-  canvas,
-  assets,
-  projectConfig,
-  slots,
-  targetLongestSide,
-  overlaysEnabled = false
-}: RenderCollageOptions) => {
-  const template = getTemplateById(projectConfig.templateId);
-  if (!template) {
-    return;
-  }
+export async function exportProject(project: Project, format: Format, onlyPage: number | null,
+  signal: AbortSignal, progress: (index: number) => void) {
+  const count = printCount(project);
+  const pages = onlyPage === null ? Array.from({ length: count }, (_, i) => i) : [onlyPage];
+  const title = project.title.replace(/[<>:"/\\|?*]/g, "-").replace(/[. ]+$/, "") || brand.name;
+  const filename = (page: number) => title + (count > 1 ? "-" + String(page + 1).padStart(2, "0") : "");
+  const pdf = format === "pdf" ? await (await import("pdf-lib")).PDFDocument.create() : null;
+  const parts: Blob[] = [];
+  const archive = !pdf && pages.length > 1 ? new Zip((err, data) => {
+    if (err) throw err;
+    parts.push(new Blob([data as Uint8Array<ArrayBuffer>]));
+  }) : null;
 
-  const frame = getFramePixelDimensions(
-    projectConfig.frameSize,
-    projectConfig.orientation,
-    projectConfig.dpi
-  );
-
-  const scale = targetLongestSide
-    ? targetLongestSide / Math.max(frame.width, frame.height)
-    : 1;
-
-  const renderWidth = Math.max(1, Math.round(frame.width * scale));
-  const renderHeight = Math.max(1, Math.round(frame.height * scale));
-
-  canvas.width = renderWidth;
-  canvas.height = renderHeight;
-
-  const ctx = canvas.getContext("2d");
-  if (!ctx) {
-    return;
-  }
-
-  ctx.save();
-  ctx.fillStyle = "#ffffff";
-  ctx.fillRect(0, 0, renderWidth, renderHeight);
-
-  const slotRects = getSlotRects(template.slots, renderWidth, renderHeight, projectConfig.gutterPct);
-
-  slotRects.forEach((slotRect, index) => {
-    const slot = slots[index];
-    if (!slot?.imageId) {
-      ctx.save();
-      ctx.fillStyle = "#efefef";
-      ctx.fillRect(slotRect.x, slotRect.y, slotRect.width, slotRect.height);
-      ctx.restore();
-      return;
+  for (const [i, page] of pages.entries()) {
+    signal.throwIfAborted();
+    progress(i + 1);
+    const data = await renderPrint(project, page, format === "png" ? "png" : "jpg", signal);
+    signal.throwIfAborted();
+    if (pdf) {
+      const image = await pdf.embedJpg(data);
+      const width = image.width * 72 / DPI, height = image.height * 72 / DPI;
+      pdf.addPage([width, height]).drawImage(image, { x: 0, y: 0, width, height });
+    } else if (archive) {
+      const entry = new ZipPassThrough(filename(page) + "." + format);
+      archive.add(entry);
+      entry.push(data, true);
+    } else {
+      downloadBlob(new Blob([data], { type: format === "jpg" ? "image/jpeg" : "image/png" }), filename(page) + "." + format);
     }
-
-    const asset = assets.find((a) => a.id === slot.imageId);
-    if (!asset) {
-      return;
-    }
-
-    drawImageInSlot(
-      ctx,
-      asset.bitmap,
-      slotRect,
-      slot.fitMode,
-      slot.scale,
-      slot.offsetX,
-      slot.offsetY,
-      slot.rotation,
-      slot.flipX,
-      slot.flipY,
-      asset.width,
-      asset.height
-    );
-  });
-
-  if (overlaysEnabled) {
-    const safeInset = Math.min(renderWidth, renderHeight) * projectConfig.safeZonePct;
-
-    ctx.strokeStyle = "rgba(20, 20, 20, 0.55)";
-    ctx.lineWidth = 1;
-    ctx.strokeRect(0.5, 0.5, renderWidth - 1, renderHeight - 1);
-
-    ctx.setLineDash([8, 6]);
-    ctx.strokeStyle = "rgba(0, 115, 255, 0.8)";
-    ctx.strokeRect(
-      safeInset + 0.5,
-      safeInset + 0.5,
-      renderWidth - safeInset * 2 - 1,
-      renderHeight - safeInset * 2 - 1
-    );
-    ctx.setLineDash([]);
   }
-
-  ctx.restore();
-};
+  if (pdf) {
+    const bytes = await pdf.save();
+    signal.throwIfAborted();
+    downloadBlob(new Blob([bytes as Uint8Array<ArrayBuffer>], { type: "application/pdf" }),
+      (onlyPage === null ? title : filename(onlyPage)) + ".pdf");
+  } else if (archive) {
+    archive.end();
+    downloadBlob(new Blob(parts, { type: "application/zip" }), title + ".zip");
+  }
+}

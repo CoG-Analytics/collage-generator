@@ -4,6 +4,9 @@ node_modules/
 # next.js build output
 .next/
 out/
+offline/
+test-results/
+playwright-report/
 
 # logs
 npm-debug.log*
@@ -17,6 +20,9 @@ pnpm-debug.log*
 .env.development.local
 .env.test.local
 .env.production.local
+
+# local editor attachments
+.codex-attachments/
 
 # misc
 .DS_Store
