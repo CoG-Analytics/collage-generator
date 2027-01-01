@@ -107,7 +107,7 @@ export function LayoutHeart({ item, book, current }: { item: Layout; book: Templ
 
 export function LayoutPreview({ template }: { template: FrameTemplate }) {
   const { width, height, rects } = printGeometry({ ...template, custom: template,
-    layout: template.id, background: "#fff" });
+    layout: template.id });
   return <svg aria-hidden="true" className="diagram saved-diagram" viewBox={"0 0 " + width + " " + height}>
     {layerOrder(template.slots).map(i => {
       const rect = rects[i];

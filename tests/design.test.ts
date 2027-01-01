@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { adjustRect, measure, moveDivider, resizeNeighbors, sharedEdge } from "../lib/adjust";
 import { blankPrint, defaults, DPI, newProject, sampleProject } from "../lib/constants";
-import { applyDesign, blankDesign, changeLayer, designFrom, draftSettings, frameGeometry, gridDesign, newSlot, positionedFrame,
-  printableArea, removeSlot, tileLimits, tileFrame, templateFrom, toSlot } from "../lib/design";
+import { applyDesign, blankDesign, changeLayer, designFrom, designGeometry, draftSettings, frameGeometry, gridDesign, newSlot, positionedFrame,
+  printableArea, removeSlot, gridLimits, gridFrame, templateFrom, toSlot, ungroup } from "../lib/design";
 import { composePrint, cutGrid, layerNeighbors, layerOrder, maskGeometry, printGeometry } from "../lib/layout";
 import { pictureAt, unusedPhotos } from "../lib/photos";
 import { frameStyleAt, getLayout, layouts } from "../lib/templates";
@@ -35,8 +35,8 @@ test("every preset and custom grid round trips through editable frames down to t
 
 test("a grid and one local split can reconstruct preset spacing even after changing the paper", () => {
   const sheet = blankPrint();
-  const draft = gridDesign(designFrom(sheet), 2, 1);
-  draft.slots = tileFrame(draft.slots, 1, 1, 2, printGeometry(draftSettings(sheet,draft)));
+  const pair = ungroup(gridDesign(designFrom(sheet), 2, 1),0);
+  const draft = gridFrame(pair, 1, 1, 2, designGeometry(sheet,pair).paper);
   for (const [width,height,gap,border] of [[6,4,6,10],[4,6,0,0],[10,8,24,28],[11,8.5,123,17]]) {
     const original = { ...sheet, width, height, gap, border };
     const custom = draftSettings(original,{...draft,gap,border});
@@ -144,7 +144,7 @@ test("manual sizing, bounded drag and shared gutter snapping have the same outpu
   assert(Math.abs(locked.rect.width/locked.rect.height - exact.width/exact.height) < .001);
 });
 
-test("all preset layouts can be constructed with Grid and Tile frame using identical frame boundaries", () => {
+test("all preset layouts can be constructed with Grid and Ungroup using identical frame boundaries", () => {
   // For asymmetric arrangements each triple is frame index, columns, rows.
   const splits: Record<string, [number,number,number][]> = {
     left:[[1,1,2]], right:[[0,1,2]], top:[[1,2,1]], bottom:[[0,2,1]],
@@ -157,8 +157,8 @@ test("all preset layouts can be constructed with Grid and Tile frame using ident
     const horizontal = ["left","right","tall","quilt"].includes(layout.id);
     const cols = ops.length ? (horizontal ? 2 : 1) : Math.round(1/layout.slots[0].width);
     const rows = ops.length ? (horizontal ? 1 : 2) : Math.round(1/layout.slots[0].height);
-    const draft = gridDesign(blankDesign(designFrom(sheet)),cols,rows);
-    for (const [index,x,y] of ops) draft.slots = tileFrame(draft.slots,index,x,y,printGeometry(draftSettings(sheet,draft)));
+    let draft = ungroup(gridDesign(blankDesign(designFrom(sheet)),cols,rows),0);
+    for (const [index,x,y] of ops) draft = gridFrame(draft,index,x,y,designGeometry(sheet,draft).paper);
     assert.deepEqual(printGeometry(draftSettings(sheet,draft)),printGeometry(sheet),layout.name);
   }
 });
@@ -188,8 +188,8 @@ test("a shared divider moves every adjoining edge and never changes a partial ne
   const partial=printGeometry(sheet);
   partial.rects[1].y++;
   assert.equal(sharedEdge(partial,0,"e"),undefined);
-  assert.deepEqual(tileLimits({x:0,y:0,width:59,height:150},15),{columns:1,rows:3});
-  assert.deepEqual(tileLimits({x:0,y:0,width:47,height:50},10),{columns:1,rows:1});
+  assert.deepEqual(gridLimits({x:0,y:0,width:59,height:150},15),{columns:1,rows:3});
+  assert.deepEqual(gridLimits({x:0,y:0,width:47,height:50},10),{columns:1,rows:1});
 });
 
 test("layer changes skip unrelated frames, preserve their order and keep placements attached", () => {
@@ -258,7 +258,7 @@ test("switching away from three hearts resets every preset frame but preserves t
   state().go(1);
   state().changeCrop(2,{ zoom: 2.3, x: -.52, rotation: 270 });
   const photos = current().photos;
-  const draft = gridDesign(designFrom(current()), 3, 1);
+  const draft = ungroup(gridDesign(designFrom(current()), 3, 1),0);
   draft.slots = draft.slots.map((r,i) => ({...r, mask:"heart", frameRotation:i*90, stretched:true}));
   const hearts = templateFrom(current(),draft,"Three hearts");
   state().applyTemplate(hearts,draft);
@@ -290,7 +290,7 @@ test("switching away from three hearts resets every preset frame but preserves t
   assert.equal(current().photos[2],photos[2]);
 });
 
-test("tiling follows the visible edges of a rotated mask, including spacing, layer and photo assignments", () => {
+test("a grouped grid follows the visible edges of a rotated mask, including spacing, layer and photo assignments", () => {
   const sheet = sampleProject().prints[0];
   for (const mask of [undefined,"heart","circle","arch","type-a"]) {
     for (const angle of [0,90,180,270]) {
@@ -300,13 +300,20 @@ test("tiling follows the visible edges of a rotated mask, including spacing, lay
       const paper = printGeometry(draftSettings(sheet,draft));
       const before = frameGeometry(paper,draft.slots);
       const origin = before.rects[0];
-      const next = {...draft, slots:tileFrame(draft.slots,0,3,2,paper)};
-      assert.equal(next.slots.length,8);
+      const next = gridFrame(draft,0,3,2,paper);
+      assert.equal(next.slots.length,3);
+      assert.equal(next.slots[0].grid!.cells.length,6);
       const template = templateFrom(sheet,next);
       const output = {...sheet,...applyDesign(sheet,template,next)};
       const after = frameGeometry(printGeometry(output),template.slots).rects;
       assert.deepEqual(after.slice(6), before.rects.slice(1));
-      assert.deepEqual(layerOrder(next.slots), [6,0,1,2,3,4,5,7]);
+      assert.deepEqual(layerOrder(next.slots),[1,0,2]);
+      assert.deepEqual(layerOrder(template.slots), [6,0,1,2,3,4,5,7]);
+      assert.deepEqual(template.grids,[{start:0,columns:3,rows:2}]);
+      const released = ungroup(designFrom(output),0);
+      assert.equal(released.slots.length,8);
+      assert.deepEqual(layerOrder(released.slots),layerOrder(template.slots));
+      assert.deepEqual(printGeometry(draftSettings(output,released)),printGeometry(output));
       assert.deepEqual(output.photos,[sheet.photos[0],null,null,null,null,null,...sheet.photos.slice(1)]);
       assert(Math.abs(after[0].x-origin.x)<=.51);
       assert(Math.abs(after[0].y-origin.y)<=.51);
@@ -318,8 +325,8 @@ test("tiling follows the visible edges of a rotated mask, including spacing, lay
         if(i%3) assert.equal(after[i].x-after[i-1].x-after[i-1].width,paper.gap);
         if(i>=3) assert.equal(after[i].y-after[i-3].y-after[i-3].height,paper.gap);
       }
-      assert.equal(tileFrame(draft.slots,0,7,1,paper),draft.slots);
-      assert.equal(tileFrame(draft.slots,0,1,1,paper),draft.slots);
+      assert.equal(gridFrame(draft,0,7,1,paper),draft);
+      assert.equal(gridFrame(draft,0,1,1,paper),draft);
     }
   }
 });

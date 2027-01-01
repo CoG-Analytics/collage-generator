@@ -1,13 +1,13 @@
 "use client";
-import { useContext, useId, useState, type CSSProperties, type ReactNode } from "react";
-import { ImagePlus } from "lucide-react";
+import { useContext, useState, type CSSProperties } from "react";
 import { composePrint, hasCutout, maskGeometry, placement, slotStyle } from "@/lib/layout";
 import { DPI } from "@/lib/constants";
-import { framePath, getFrame } from "@/lib/frames";
+import { getFrame } from "@/lib/frames";
 import { pictureIn } from "@/lib/photos";
 import type { Frame, FramedPhoto, PrintSheet, Rect } from "@/lib/types";
 import { useCollageStore } from "@/store/useCollageStore";
 import { usePhotoUrl } from "./Controls";
+import { EmptyFrame, Masked } from "./FrameView";
 import { PhotoDrag } from "./PhotoDrag";
 import { useCropGestures } from "./useCropGestures";
 import { isMenuKey, menuPosition, type MenuPosition } from "./ContextMenu";
@@ -25,34 +25,6 @@ export function Picture({ photo, rect, small = false }: { photo: FramedPhoto; re
       (crop.flipX ? -1 : 1) + "," + (crop.flipY ? -1 : 1) + ")"
   }} />;
   return <Masked box={box} rect={rect}>{image}</Masked>;
-}
-
-function Masked({ box, rect, children }: {
-  box: ReturnType<typeof maskGeometry>; rect: Rect; children: ReactNode;
-}) {
-  const clip = useId();
-  const { frame, bounds, angle, maskRatio } = box;
-  if (!frame && angle % 180 === 0) return children;
-  return <>
-    {frame && <svg aria-hidden="true" className="clip-defs" width="0" height="0">
-      <defs>
-        <clipPath id={clip} clipPathUnits="objectBoundingBox">
-          <path d={framePath(frame, maskRatio)} transform={"scale(.01) rotate(" + angle + " 50 50)"} clipRule="evenodd" />
-        </clipPath>
-      </defs>
-    </svg>}
-    <span className="photo-mask" style={{
-      ...slotStyle(bounds, rect.width, rect.height), clipPath: frame ? "url(#" + clip + ")" : undefined
-    }}>{children}</span>
-  </>;
-}
-
-export function EmptyFrame({ frame, small, editing }: {
-  frame: Frame; small?: boolean; editing?: boolean;
-}) {
-  return <Masked box={maskGeometry(frame, frame.rect)} rect={frame.rect}>
-    <span className="placeholder">{!small && !editing && <ImagePlus />}</span>
-  </Masked>;
 }
 
 interface Actions {

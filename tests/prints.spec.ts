@@ -52,6 +52,7 @@ test("dense grids leave the photo center free for selection and keep a usable gr
   const click = (name: string) => button(page, name).click();
   await click("Edit layout");
   await click("Grid");
+  await click("Whole layout");
   await click("6 columns, 6 rows");
   await click("Done");
   for (const [width, height] of [[1200, 700], [880, 760]]) {
@@ -171,6 +172,7 @@ test("exact cutouts and custom grids keep the same print, gaps in the sequence a
   await expect(slot(page, 1).locator(".placeholder")).toBeVisible();
   await click("Edit layout");
   await click("Grid");
+  await click("Whole layout");
   await click("3 columns, 3 rows");
   await click("Done");
   await expect(page.locator(".paper .cell")).toHaveCount(9);
@@ -271,16 +273,20 @@ test("independent photo and frame rotations match in the preview, paper, JPG, PN
   await page.getByLabel("Border in inches").press("Enter");
   await slot(page,0).click();
   await click("Edit layout");
+  await page.getByRole("dialog",{name:"Edit layout"}).getByRole("button",{name:"Change frame",exact:true}).click();
   await click("Arch");
+  await click("Apply");
   await click("Rotate frame");
   const draft = page.locator(".design-target");
-  await expect(draft.locator("img")).toHaveAttribute("style",/rotate\(0deg\)/);
+  await expect(draft.locator("img")).toHaveCount(0);
   await expect(draft.locator("path")).toHaveAttribute("transform",/rotate\(90/);
   await click("Cancel");
   await expect(slot(page,0).locator(".photo-mask")).toHaveCount(0);
   await click("Rotate right");
   await click("Edit layout");
+  await page.getByRole("dialog",{name:"Edit layout"}).getByRole("button",{name:"Change frame",exact:true}).click();
   await click("Arch");
+  await click("Apply");
   await click("Rotate frame");
   await click("Done");
   await click("Change frame");

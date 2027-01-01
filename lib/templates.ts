@@ -1,6 +1,6 @@
-import type { FrameStyle, Layout, PrintSheet, Rect, Settings } from "./types";
+import type { FrameStyle, Layout, PrintSheet, Rect, LayoutSettings } from "./types";
 
-function grid(columns: number, rows: number, area: Rect = { x: 0, y: 0, width: 1, height: 1 }): Rect[] {
+export function grid(columns: number, rows: number, area: Rect = { x: 0, y: 0, width: 1, height: 1 }): Rect[] {
   const width = area.width / columns;
   const height = area.height / rows;
   return Array.from({ length: columns * rows }, (_, index) => ({
@@ -51,11 +51,11 @@ export function getLayout(id: string): Layout {
   return layouts.find(candidate => candidate.id === id) ?? layouts[0];
 }
 
-export function customLayout(sheet: Settings) {
+export function customLayout(sheet: LayoutSettings) {
   return sheet.layout === sheet.custom?.id ? sheet.custom : undefined;
 }
 
-export function layoutFor(sheet: Settings): Layout {
+export function layoutFor(sheet: LayoutSettings): Layout {
   return customLayout(sheet) ?? getLayout(sheet.layout);
 }
 

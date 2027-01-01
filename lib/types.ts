@@ -20,6 +20,8 @@ export interface FrameStyle {
 export interface FrameSpec extends Rect, FrameStyle {
   /** Stacking order is independent of photo and Autofill order. */
   layer?: number;
+  /** Released frames resize on their own even when their edges align. */
+  independent?: boolean;
 }
 
 /** An actual frame on the print, measured in output pixels. Its placement
@@ -36,8 +38,16 @@ export interface Layout {
   slots: FrameSpec[];
 }
 
+/** Consecutive frame positions that share one set of layout handles. */
+export interface FrameGrid {
+  start: number;
+  columns: number;
+  rows: number;
+}
+
 /** A reusable arrangement on the same normalized grid as the presets. Never includes photos. */
 export interface FrameTemplate extends Layout {
+  grids?: FrameGrid[];
   width: number;
   height: number;
   gap: number;
@@ -75,7 +85,7 @@ export interface PhotoPlacement {
 /** Ephemeral render input. Stored placements and frame masks stay separate. */
 export type FramedPhoto = PhotoPlacement & FrameStyle;
 
-export interface Settings {
+export interface LayoutSettings {
   layout: string;
   /** The print owns a snapshot even if a saved template is subsequently removed. */
   custom?: FrameTemplate;
@@ -85,6 +95,9 @@ export interface Settings {
   // Hundredths of an inch.
   gap: number;
   border: number;
+}
+
+export interface Settings extends LayoutSettings {
   background: string;
 }
 
@@ -94,6 +107,8 @@ export interface PrintSheet extends Settings {
   starter?: true;
   /** Per-print mask edits, independent of the library and its placements. */
   frameStyles?: Record<number, FrameStyle>;
+  /** Number of hidden positions reserved by each smaller grid on this print. */
+  gridReserves?: number[];
   /** The layout shows the first N slots. Later entries belong to this print
    * and reappear with their original edits when it has room again. */
   photos: (PhotoPlacement | null)[];

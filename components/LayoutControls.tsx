@@ -1,52 +1,50 @@
 "use client";
 
 import { useState } from "react";
-import { ChevronDown, Link2, MoreHorizontal, RectangleHorizontal, Unlink2 } from "lucide-react";
+import { ChevronDown, Link2, RectangleHorizontal, Shapes, Unlink2 } from "lucide-react";
 import { DPI } from "@/lib/constants";
 import { getFrame } from "@/lib/frames";
-import { frameAngle, withMask } from "@/lib/templates";
-import { type DraftSlot, type tileLimits } from "@/lib/design";
-import type { PhotoPlacement, Rect } from "@/lib/types";
+import { frameAngle } from "@/lib/templates";
+import { type DraftSlot, type gridLimits } from "@/lib/design";
+import type { Rect } from "@/lib/types";
 import { IconButton, Modal } from "./Controls";
-import { FrameIcon, FrameLibrary, FrameStage, useFrameFavorites } from "./FramePicker";
+import { FrameIcon, FrameLibrary, type useFrameFavorites } from "./FrameLibrary";
 
-export function FrameOptions({ value, change, more }: {
-  value?: string; change: (id?: string) => void; more: () => void;
-}) {
-  const choices = [undefined,"circle","rounded","arch","heart"];
-  if (value && getFrame(value) && !choices.includes(value)) choices[4] = value;
-  return <div className="frame-options" role="group" aria-label="Frame types">
-    {choices.map(id => {
-      const frame = getFrame(id);
-      const name = frame?.name ?? "Rectangle";
-      return <button key={name} aria-label={name} title={name} aria-pressed={value === id}
-        onClick={() => change(id)}>
-        {frame ? <FrameIcon frame={frame} /> : <span className="mask-rectangle" />}
-      </button>;
-    })}
-    <IconButton label="More frames" onClick={more}><MoreHorizontal /></IconButton>
-  </div>;
+function objectName(slot: DraftSlot, index: number) {
+  return (slot.grid ? "Grid " : "Frame ") + (index+1);
 }
 
-export function ChangeFrame({ frame, photo, rect, background, change, close }: {
-  frame: DraftSlot; photo?: PhotoPlacement | null; rect: Rect; background: string;
+function frameChoice(slot: DraftSlot) {
+  const first = slot.grid?.cells[0] ?? slot;
+  return slot.grid?.cells.some(cell => cell.mask !== first.mask) ? null : getFrame(first.mask);
+}
+
+export function FrameButton({ slot, change }: { slot: DraftSlot; change: () => void }) {
+  const style = slot.grid?.cells[0] ?? slot;
+  const mask = frameChoice(slot);
+  const label = mask === null ? "Mixed" : mask?.name ?? "Rectangle";
+  const action = slot.grid ? "Change frames" : "Change frame";
+  return <button className="frame-type" onClick={change} aria-label={action} title={action + " · " + label}>
+    <span className="frame-symbol">{mask === null ? <Shapes /> : mask ? <FrameIcon frame={mask} angle={frameAngle(style)} /> :
+      <span className="mask-rectangle" />}</span>
+    <span className="frame-type-name">{action}</span><ChevronDown className="chevron" />
+  </button>;
+}
+
+export function ChangeFrame({ frame, change, close, library }: {
+  frame: DraftSlot; library: ReturnType<typeof useFrameFavorites>;
   change: (id?: string) => void; close: () => void;
 }) {
-  const [current,setCurrent] = useState(getFrame(frame.mask));
-  const { favorites, favoriteButton } = useFrameFavorites(current);
-  const library = <FrameLibrary initial={frame.mask} current={current} favorites={favorites} setCurrent={setCurrent} />;
-  const preview = photo && { ...photo, ...withMask(frame,current?.id) };
-  return <Modal title="Change frame" className={"layout-masks" + (preview ? " with-preview" : "")} onClose={close}>
-    {preview ? <div className="frame-content">
-      <FrameStage photo={preview} rect={rect} background={background} />
-      {library}
-    </div> : library}
+  const initial = frameChoice(frame);
+  const [current,setCurrent] = useState(initial);
+  return <Modal title={frame.grid ? "Change frames" : "Change frame"} className="layout-masks" onClose={close}>
+    <FrameLibrary initial={initial?.id} current={current} favorites={library.favorites} setCurrent={setCurrent} />
     <div className="modal-footer">
-      <div className="frame-caption"><strong aria-live="polite">{current?.name ?? "Rectangle"}</strong>
-        {favoriteButton}
+      <div className="frame-caption"><strong aria-live="polite">{current === null ? "Mixed" : current?.name ?? "Rectangle"}</strong>
+        {library.favoriteButton(current ?? undefined)}
       </div>
       <button className="secondary" onClick={close}>Cancel</button>
-      <button className="primary" onClick={() => { change(current?.id); close(); }}>Apply</button>
+      <button className="primary" disabled={current === null} onClick={() => { change(current?.id); close(); }}>Apply</button>
     </div>
   </Modal>;
 }
@@ -55,10 +53,10 @@ export function FrameSelect({ slots, index, select }: {
   slots: DraftSlot[]; index: number; select: (i: number) => void;
 }) {
   return <label className="frame-select">
-    <span>Frame {index + 1}</span><ChevronDown />
+    <span>{objectName(slots[index],index)}</span><ChevronDown />
     <select aria-label="Select frame" value={index} onChange={e => select(+e.target.value)}>
       {slots.map((slot,i) => <option key={i} value={i}>
-        Frame {i+1} · {getFrame(slot.mask)?.name ?? "Rectangle"}
+        {objectName(slot,i)} · {slot.grid ? slot.grid.columns+" × "+slot.grid.rows : getFrame(slot.mask)?.name ?? "Rectangle"}
       </option>)}
     </select>
   </label>;
@@ -114,19 +112,31 @@ export function Measurements({ rect, locked, toggle, set }: {
 const columnsText = (n: number) => n === 1 ? "1 column" : n + " columns";
 const rowsText = (n: number) => n === 1 ? "1 row" : n + " rows";
 export function GridChoice({ limits, frame, maxCount, change, blank, close }: {
-  frame?: DraftSlot; limits?: ReturnType<typeof tileLimits>; maxCount: number; change: (columns: number, rows: number) => void;
-  blank: () => void; close: () => void;
+  frame?: DraftSlot; limits?: ReturnType<typeof gridLimits>; maxCount: number;
+  change: (columns: number, rows: number, whole: boolean) => void;
+  blank?: () => void; close: () => void;
 }) {
-  const tile = !!limits;
-  const mask = getFrame(frame?.mask);
-  const available = (x: number, y: number) => x * y <= maxCount && x > 0 && y > 0 &&
-    x <= (limits?.columns ?? 6) && y <= (limits?.rows ?? 6) && (!tile || x * y > 1);
-  const [[cols,rows],setSize] = useState(available(2,1) ? [2,1] : [1,2]);
-  return <Modal title={tile ? "Tile frame" : "Grid"} className="grid-choice" onClose={close}>
+  const canDivide = !!limits && limits.columns * limits.rows > 1 && maxCount > 1;
+  const [whole,setWhole] = useState(!frame);
+  const available = (x: number, y: number) => x > 0 && y > 0 && x <= 6 && y <= 6 &&
+    (whole || (x*y > 1 && x*y <= maxCount && !!limits && x<=limits.columns && y<=limits.rows));
+  const group = frame?.grid;
+  const [[cols,rows],setSize] = useState(group && available(group.columns,group.rows) ?
+    [group.columns,group.rows] : available(2,1) ? [2,1] : [1,2]);
+  return <Modal title="Grid" className="grid-choice" onClose={close}>
+    {frame && <div className="grid-scope" role="group" aria-label="Apply grid to">
+      <button aria-pressed={!whole} disabled={!canDivide} onClick={() => {
+        setWhole(false);
+        setSize(group ? [group.columns,group.rows] : limits!.columns > 1 ? [2,1] : [1,2]);
+      }}>{group ? "Selected grid" : "Selected frame"}</button>
+      <button aria-pressed={whole} onClick={() => { setWhole(true); setSize([2,1]); }}>Whole layout</button>
+    </div>}
     <div className="grid-map" role="group" aria-label="Grid size">
       {Array.from({length:36}, (_, i) => {
         const x=i%6+1, y=Math.floor(i/6)+1;
         const label = columnsText(x) + ", " + rowsText(y);
+        const style = whole ? undefined : group?.cells[(y-1)*cols+x-1] ?? group?.cells[0] ?? frame;
+        const mask = getFrame(style?.mask);
         return <button key={i} title={label} aria-label={label} data-fill={x<=cols && y<=rows}
           disabled={!available(x,y)}
           data-initial-focus={x === cols && y === rows || undefined}
@@ -141,18 +151,19 @@ export function GridChoice({ limits, frame, maxCount, change, blank, close }: {
             e.preventDefault();
             const [dx,dy] = moves[e.key];
             let col=x+dx, row=y+dy;
-            // A tile cannot have just one cell. Step around the disabled corner.
-            if (tile && col===1 && row===1) { col=dx ? 1 : 2; row=dy ? 1 : 2; }
+            if (!whole && col===1 && row===1) { col=dx ? 1 : 2; row=dy ? 1 : 2; }
             if (dy && row>1) while (col>1 && !available(col,row)) col--;
             if (dx && col>1) while (row>1 && !available(col,row)) row--;
             if (available(col,row)) (e.currentTarget.parentElement!.children[(row-1)*6+col-1] as HTMLButtonElement).focus();
           }}
-          onClick={() => change(x,y)}>
-          {frame && mask && x<=cols && y<=rows && <span><FrameIcon frame={mask} angle={frameAngle(frame)} /></span>}
+          onClick={() => change(x,y,whole)}>
+          {style && mask && x<=cols && y<=rows && <span><FrameIcon frame={mask} angle={frameAngle(style)} /></span>}
         </button>;
       })}
     </div>
-    <strong>{columnsText(cols)} × {rowsText(rows)}</strong>
-    {!tile && <button className="secondary" onClick={blank}><RectangleHorizontal />Start blank</button>}
+    <div className="grid-summary">
+      <strong>{columnsText(cols)} × {rowsText(rows)}</strong>
+      {whole && blank && <button onClick={blank}><RectangleHorizontal />Start blank</button>}
+    </div>
   </Modal>;
 }

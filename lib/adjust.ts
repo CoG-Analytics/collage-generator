@@ -5,13 +5,15 @@ import type { FrameSpec, Rect } from "./types";
 export type Handle = "nw" | "n" | "ne" | "e" | "se" | "s" | "sw" | "w";
 export type Guides = { x?: number; y?: number };
 
-export function measure(rect: Rect, field: keyof Rect, value: number, area: Rect, locked: boolean) {
+const minimumFrame = {width:minEdge, height:minEdge};
+
+export function measure(rect: Rect, field: keyof Rect, value: number, area: Rect, locked: boolean, min = minimumFrame) {
   if (field === "x" || field === "y") return boundRect({ ...rect, [field]: value }, area, 1);
-  if (!locked) return boundRect({ ...rect, [field]: value }, area);
+  if (!locked) return boundRect({ ...rect, [field]: Math.max(value, Math.min(rect[field],min[field])) }, area, 1);
   const maximum = Math.min(area.width / rect.width, area.height / rect.height);
-  const minimum = Math.min(maximum, minEdge / Math.min(rect.width, rect.height));
+  const minimum = Math.min(1, Math.max(min.width / rect.width, min.height / rect.height));
   const scale = clamp(value / rect[field], minimum, maximum);
-  return boundRect({ ...rect, width: rect.width * scale, height: rect.height * scale }, area);
+  return boundRect({ ...rect, width: rect.width * scale, height: rect.height * scale }, area, 1);
 }
 
 // For neighboring edges target the far side of the gutter. Shared edges
@@ -55,7 +57,7 @@ function align(paper: Geometry, index: number, field: "x" | "y", start: number, 
 }
 
 export function adjustRect(paper: Geometry, index: number, handle: Handle | "move",
-  dx: number, dy: number, tolerance: number, locked = false): {rect: Rect; guides: Guides} {
+  dx: number, dy: number, tolerance: number, locked = false, min = minimumFrame): {rect: Rect; guides: Guides} {
   const r = paper.rects[index], area = printableArea(paper);
   if (handle === "move") {
     const x = align(paper, index, "x", r.x + dx, r.width, "both", tolerance);
@@ -73,12 +75,12 @@ export function adjustRect(paper: Geometry, index: number, handle: Handle | "mov
   const desiredH = r.height + (y ? (dy + y.offset) * (top ? -1 : 1) : 0);
   const maxW = left ? r.x + r.width - area.x : area.x + area.width - r.x;
   const maxH = top ? r.y + r.height - area.y : area.y + area.height - r.y;
-  let width = clamp(desiredW, Math.min(r.width, minEdge), maxW);
-  let height = clamp(desiredH, Math.min(r.height, minEdge), maxH);
+  let width = clamp(desiredW, Math.min(r.width, min.width), maxW);
+  let height = clamp(desiredH, Math.min(r.height, min.height), maxH);
   if (locked) {
     const scaleX = desiredW / r.width, scaleY = desiredH / r.height;
     const factor = Math.abs(scaleX - 1) > Math.abs(scaleY - 1) ? scaleX : scaleY;
-    const scale = clamp(factor, Math.min(1, minEdge / Math.min(r.width, r.height)),
+    const scale = clamp(factor, Math.min(1, Math.max(min.width / r.width, min.height / r.height)),
       Math.min(maxW / r.width, maxH / r.height));
     width = r.width * scale;
     height = r.height * scale;

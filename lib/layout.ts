@@ -1,7 +1,7 @@
 import { DPI } from "./constants";
 import { getFrame } from "./frames";
 import { frameAngle, frameStyle, frameStyleAt, gridLayout, layoutFor } from "./templates";
-import type { Frame, FrameSpec, FrameStyle, FramedPhoto, PhotoPlacement, PrintSheet, Project, Rect, Settings } from "./types";
+import type { Frame, FrameSpec, FrameStyle, FramedPhoto, PhotoPlacement, PrintSheet, Project, Rect, LayoutSettings, Settings } from "./types";
 
 export const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(value, max));
 
@@ -29,7 +29,7 @@ export function cutGrid(settings: Settings, w: number, h: number) {
   };
 }
 
-function paper(settings: Settings) {
+function paper(settings: LayoutSettings) {
   const width = Math.round(settings.width * DPI);
   const height = Math.round(settings.height * DPI);
   const layout = layoutFor(settings);
@@ -50,9 +50,9 @@ function gapLimit({ width, height, innerW, innerH, layout }: ReturnType<typeof p
   return Math.max(0, Math.floor(max * 100 / DPI + 1e-8));
 }
 
-export const maxGap = (settings: Settings) => gapLimit(paper(settings));
+export const maxGap = (settings: LayoutSettings) => gapLimit(paper(settings));
 
-export function printGeometry(settings: Settings) {
+export function printGeometry(settings: LayoutSettings) {
   const page = paper(settings);
   const { width, height, layout, border, innerW, innerH } = page;
   if (settings.photoSize) {
@@ -69,13 +69,16 @@ export function printGeometry(settings: Settings) {
   }
   const gap = Math.round(Math.min(settings.gap, gapLimit(page)) * DPI / 100);
   // Round shared edges, not widths, to avoid seams on indivisible dimensions.
+  // After subdivision a half pixel can be a few floating-point digits
+  // below the tie (e.g. 5/12 + 1/12). Round it like the original edge.
+  const edge = (position: number, span: number) => Math.round(position * (span + gap) + 1e-8);
   const rects = layout.slots.map(slot => {
-    const x = Math.min(innerW - 1, Math.round(slot.x * (innerW + gap)));
-    const y = Math.min(innerH - 1, Math.round(slot.y * (innerH + gap)));
+    const x = Math.min(innerW - 1, edge(slot.x,innerW));
+    const y = Math.min(innerH - 1, edge(slot.y,innerH));
     return {
       x: x + border, y: y + border,
-      width: Math.max(1, Math.round((slot.x + slot.width) * (innerW + gap)) - x - gap),
-      height: Math.max(1, Math.round((slot.y + slot.height) * (innerH + gap)) - y - gap)
+      width: Math.max(1, edge(slot.x + slot.width,innerW) - x - gap),
+      height: Math.max(1, edge(slot.y + slot.height,innerH) - y - gap)
     };
   });
   return { width, height, rects, gap, border };
@@ -118,7 +121,7 @@ export function layerNeighbors(slots: FrameSpec[], rects: Rect[], index: number)
 }
 
 /** Transparent corners in overlapping frames belong to the visible frame beneath. */
-export function hasCutout(frame: Frame, frames: Frame[]) {
+export function hasCutout(frame: Omit<Frame,"photo">, frames: Pick<Frame,"rect" | "layer">[]) {
   return (!!frame.mask || !!((frame.frameRotation ?? 0) % 180)) &&
     frames.some(other => other.layer < frame.layer && intersects(other.rect,frame.rect));
 }

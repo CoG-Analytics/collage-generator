@@ -2,7 +2,7 @@
 import { useState } from "react";
 import { maxGap } from "@/lib/layout";
 import { layoutFor } from "@/lib/templates";
-import type { Settings } from "@/lib/types";
+import type { LayoutSettings } from "@/lib/types";
 import { Range } from "./Controls";
 
 function Inches({ name, value, max, change }: { name: string; value: number; max: number; change: (n: number) => void }) {
@@ -31,7 +31,7 @@ function Inches({ name, value, max, change }: { name: string; value: number; max
 }
 
 export function SpacingRows({ sheet, change, done }: {
-  sheet: Settings; change: (field: "gap" | "border", value: number, group: boolean) => void; done: () => void;
+  sheet: LayoutSettings; change: (field: "gap" | "border", value: number, group: boolean) => void; done: () => void;
 }) {
   return (["gap", "border"] as const).map(field => {
       const name = field === "gap" ? "Gap" : "Border";

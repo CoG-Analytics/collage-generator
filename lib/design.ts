@@ -1,20 +1,93 @@
 import { DPI, makeId } from "./constants";
-import { clamp, maskGeometry, printGeometry } from "./layout";
-import { frameAngle, frameStyleAt, frameStyle, gridLayout, layoutFor } from "./templates";
-import type { FrameSpec, FrameStyle, FrameTemplate, PrintSheet, Rect } from "./types";
+import { clamp, layerOrder, maskGeometry, printGeometry } from "./layout";
+import { frameAngle, frameStyleAt, frameStyle, grid, customLayout, layoutFor } from "./templates";
+import type { FrameGrid, FrameSpec, FrameStyle, FrameTemplate, LayoutSettings, PrintSheet, Rect } from "./types";
 
 // Drafts use the same normalized rectangles as presets. A reference to the
 // original slot keeps its photo and crop attached throughout edits. Never
 // put this index (or image data) in a reusable template.
-export type DraftSlot = FrameSpec & { from?: number };
+export type DraftCell = FrameStyle & { from?: number };
+export type DraftSlot = FrameSpec & {
+  from?: number;
+  grid?: { columns: number; rows: number; cells: DraftCell[]; spare?: DraftCell[] };
+};
 export interface Design {
   slots: DraftSlot[];
-  hidden: (FrameStyle & { from?: number })[];
+  hidden: DraftCell[];
   /** A cleared canvas reserves earlier positions until new frames take their places. */
   blank?: boolean;
   gap: number;
   border: number;
 }
+
+export function placements(slots: DraftSlot[]): DraftCell[] {
+  return slots.flatMap(slot => slot.grid?.cells ?? [slot]);
+}
+
+export function objectIndex(slots: DraftSlot[], from: number) {
+  return slots.findIndex(slot => slot.grid ? slot.grid.cells.some(cell => cell.from === from) : slot.from === from);
+}
+
+export function cellCount(slot: DraftSlot) {
+  return slot.grid?.cells.length ?? 1;
+}
+
+/** A group is a single object in the editor. The print and all exporters
+ * still receive one ordinary frame for each photo position. */
+function expand(slots: DraftSlot[]) {
+  const grids: FrameGrid[] = [];
+  const frames: FrameSpec[] = [];
+  const layers: number[] = [];
+  let next = 0;
+  for (const i of layerOrder(slots)) {
+    layers[i] = next;
+    next += cellCount(slots[i]);
+  }
+  slots.forEach((slot,i) => {
+    const { x,y,width,height } = slot;
+    if (slot.grid) {
+      const { columns, rows, cells } = slot.grid;
+      grids.push({ start:frames.length, columns, rows });
+      grid(columns,rows,slot).forEach((r,j) =>
+        frames.push({ ...r, layer:layers[i]+j, ...frameStyle(cells[j]) }));
+    } else {
+      frames.push({ x,y,width,height, layer:layers[i], ...frameStyle(slot),
+        ...(slot.independent && { independent:true }) });
+    }
+  });
+  return { slots:frames, ...(grids.length && { grids }) };
+}
+
+// Older templates have no groups. Never infer one from aligned edges.
+function restoreGroups(slots: DraftSlot[], grids?: FrameGrid[]) {
+  if (!Array.isArray(grids) || !grids.length) return slots;
+  const lookup = new Map(grids.filter(g => g && validGrid(g.columns,g.rows)).map(g => [g.start,g]));
+  const objects: DraftSlot[] = [];
+  for (let i=0; i<slots.length; i++) {
+    const group = lookup.get(i);
+    const first = slots[i];
+    const count = group && group.columns * group.rows;
+    if (!group || !count || count < 2 || i + count > slots.length) {
+      objects.push(first);
+      continue;
+    }
+    const { columns,rows } = group;
+    const box = { x:first.x, y:first.y, width:first.width*columns, height:first.height*rows };
+    const matches = grid(columns,rows,box).every((r,j) => {
+      const cell = slots[i+j];
+      return Math.abs(cell.x-r.x) < 1e-8 && Math.abs(cell.y-r.y) < 1e-8 &&
+        Math.abs(cell.width-r.width) < 1e-8 && Math.abs(cell.height-r.height) < 1e-8 &&
+        cell.layer === first.layer! + j;
+    });
+    if (!matches) { objects.push(first); continue; }
+    const cells = slots.slice(i,i+count).map(s => ({from:s.from, ...frameStyle(s)}));
+    objects.push({ ...box, layer:first.layer, grid:{columns,rows,cells} });
+    i += count - 1;
+  }
+  layerOrder(objects).forEach((index,layer) => { objects[index].layer = layer; });
+  return objects;
+}
+
 export type Geometry = ReturnType<typeof printGeometry>;
 export const frameLimit = 100;
 export const minEdge = Math.round(.1 * DPI);
@@ -56,28 +129,51 @@ export function designFrom(sheet: PrintSheet): Design {
   const layout = layoutFor(sheet);
   const paper = printGeometry(sheet);
   const assignment = (from: number) => ({ from, ...frameStyle(frameStyleAt(sheet, from)) });
-  const slots = layout.slots.map(({x, y, width, height, layer}, i) => ({
+  const frames = layout.slots.map(({x, y, width, height, layer, independent}, i) => ({
     ...(sheet.photoSize ? toSlot(paper.rects[i], paper) : { x, y, width, height }),
-    layer: layer ?? i, ...assignment(i)
+    layer: layer ?? i, ...(independent && {independent}), ...assignment(i)
   }));
   const end = Math.max(sheet.photos.length, ...Object.keys(sheet.frameStyles ?? {}).map(key => +key + 1));
-  const hidden = Array.from({length: Math.max(0, end - slots.length)}, (_, i) => assignment(i + slots.length));
+  const hidden = Array.from({length: Math.max(0, end - frames.length)}, (_, i) => assignment(i + frames.length));
+  const slots = restoreGroups(frames, customLayout(sheet)?.grids);
+  // The print stores reduced grids' hidden positions first, in object order.
+  // These reservations never travel with a layout into another print.
+  slots.forEach((slot,i) => {
+    const count = sheet.gridReserves?.[i];
+    if (slot.grid && count && Number.isInteger(count) && count > 0)
+      slot.grid.spare = hidden.splice(0,count);
+  });
   return { slots, hidden, gap: paper.gap * 100 / DPI, border: paper.border * 100 / DPI };
 }
 
-export function templateFrom(sheet: PrintSheet, design: Design, name = "Custom layout", id = makeId()): FrameTemplate {
-  return {
-    id, name, width: sheet.width, height: sheet.height, gap: design.gap, border: design.border,
-    slots: design.slots.map(({x, y, width, height, layer, ...style}) => ({
-      x, y, width, height, layer, ...frameStyle(style)
-    }))
-  };
+type PageSize = Pick<LayoutSettings,"width" | "height">;
+
+export function templateFrom({ width,height }: PageSize, design: Design, name = "Custom layout", id = makeId()): FrameTemplate {
+  return { id, name, width, height, gap:design.gap, border:design.border, ...expand(design.slots) };
 }
 
-export function draftSettings(sheet: PrintSheet, draft: Design) {
-  return { ...sheet, gap: draft.gap, border: draft.border, photoSize: undefined, layout: "draft",
-    custom: { id: "draft", name: "", width: sheet.width, height: sheet.height,
-      gap: draft.gap, border: draft.border, slots: draft.slots } };
+export function draftSettings({ width,height }: PageSize, draft: Design): LayoutSettings {
+  return { width, height, gap:draft.gap, border:draft.border, layout:"draft",
+    custom:templateFrom({width,height},draft,"","draft") };
+}
+
+/** Derive the handles from the *same* rounded edges as the resulting print. */
+export function designGeometry(size: PageSize, draft: Design) {
+  const settings = draftSettings(size,draft);
+  const flat = printGeometry(settings);
+  let start = 0;
+  const parts = draft.slots.map(slot => {
+    const first = start;
+    start += cellCount(slot);
+    return flat.rects.slice(first,start);
+  });
+  const rects = parts.map(rects => {
+    if (rects.length === 1) return rects[0];
+    const {x,y} = rects[0], last = rects.at(-1)!;
+    return { x,y,width:last.x+last.width-x, height:last.y+last.height-y };
+  });
+  const paper = {...flat,rects};
+  return { settings,paper,parts,visible:frameGeometry(paper,draft.slots) };
 }
 
 /** Choosing a template keeps photo positions by index. Direct editing keeps
@@ -94,7 +190,9 @@ export function applyDesign(sheet: PrintSheet, custom: FrameTemplate, draft?: De
     if (style.mask || style.frameRotation || style.maskRotation) frameStyles[index] = frameStyle(style);
   });
   while (photos.at(-1) === null) photos.pop();
-  return { layout: custom.id, custom, photos, frameStyles, photoSize: undefined,
+  const reserves = draft?.slots.map(slot => slot.grid?.spare?.length ?? 0);
+  const gridReserves = reserves?.some(Boolean) ? reserves : undefined;
+  return { layout: custom.id, custom, photos, frameStyles, gridReserves, photoSize: undefined,
     gap: custom.gap, border: custom.border };
 }
 
@@ -106,7 +204,9 @@ function designTail(sheet: PrintSheet, start: number) {
 // When starting blank, a newly drawn frame explicitly replaces that
 // position. Do not append the same old photos behind the new layout.
 function assignments({ slots, hidden, blank }: Design) {
-  return [...slots, ...(blank ? hidden.slice(slots.length) : hidden)];
+  const visible = placements(slots);
+  const spare = slots.flatMap(slot => slot.grid?.spare ?? []);
+  return [...visible, ...spare, ...hidden.slice(blank ? visible.length + spare.length : 0)];
 }
 
 export function blankDesign(design: Design): Design {
@@ -114,11 +214,14 @@ export function blankDesign(design: Design): Design {
 }
 
 export function gridDesign(design: Design, columns: number, rows: number): Design {
-  const layout = gridLayout(columns, rows);
+  if (!validGrid(columns,rows)) return design;
   const previous = assignments(design);
-  const slots = layout.slots.map((rect, i) => ({ ...rect, layer: i, from: previous[i]?.from,
-    ...frameStyle(design.blank ? {} : previous[i] ?? {}) }));
-  return { ...design, slots, hidden: previous.slice(slots.length), blank: false };
+  const cell = (i: number) => ({ from:previous[i]?.from, ...frameStyle(design.blank ? {} : previous[i] ?? {}) });
+  const cells = Array.from({length:columns*rows},(_,i) => cell(i));
+  const box = { x:0, y:0, width:1, height:1, layer:0 };
+  if (cells.length === 1) return { ...design,slots:[{...box,...cells[0]}],hidden:previous.slice(1),blank:false };
+  const spare = previous.slice(cells.length,36).map(position => ({from:position.from,...frameStyle(position)}));
+  return { ...design, slots:[{...box,grid:{columns,rows,cells,spare}}], hidden:previous.slice(36), blank:false };
 }
 
 export function changeLayer(slots: DraftSlot[], index: number, next: number) {
@@ -141,36 +244,80 @@ export function removeSlot(slots: DraftSlot[], index: number) {
   }).filter((_, i) => i !== index);
 }
 
-export function tileLimits(rect: Rect, gap: number) {
-  const count = (length: number) => Math.max(1, Math.min(6, Math.floor((length + gap) / (minEdge + gap))));
+function validGrid(columns: number, rows: number) {
+  return [columns,rows].every(n => Number.isInteger(n) && n > 0 && n <= 6);
+}
+
+export function gridLimits(rect: Rect, gap: number) {
+  // A rotated mask can be thinner than the minimum draggable edge. It
+  // cannot become a cell without changing spacing on the whole print.
+  if (Math.min(rect.width,rect.height) < minEdge) return { columns:1, rows:1 };
+  const count = (length: number) => Math.min(6, Math.floor((length + gap) / (minEdge + gap)));
   return { columns: count(rect.width), rows: count(rect.height) };
 }
 
-// Tile the visible frame, including a rotated or inset mask, in place. Keep
-// normalized edges for a full cell so shared dividers survive paper changes.
-export function tileFrame(slots: DraftSlot[], index: number, cols: number, rows: number, paper: Geometry) {
-  const slot = slots[index];
-  const count = cols * rows;
-  if (!slot || !Number.isInteger(cols) || !Number.isInteger(rows) || cols < 1 || rows < 1 ||
-    count < 2 || slots.length + count - 1 > frameLimit) return slots;
-  const visible = frameGeometry(paper, slots).rects[index];
-  const limit = tileLimits(visible, paper.gap);
-  if (cols > limit.columns || rows > limit.rows) return slots;
-  const box = visible === paper.rects[index] ? slot : toSlot(visible, paper);
+export function minimumSize(slot: DraftSlot, gap: number) {
+  const {columns=1,rows=1} = slot.grid ?? {};
+  return {width:columns*(minEdge+gap)-gap, height:rows*(minEdge+gap)-gap};
+}
+
+// The initial box follows the visible silhouette, including a rotated or
+// inset mask. Keep a full cell's normalized edges exact at all paper sizes.
+export function gridFrame(design: Design, index: number, columns: number, rows: number, paper: Geometry) {
+  const slot = design.slots[index];
+  const count = columns*rows;
+  if (!slot || !validGrid(columns,rows) || count < 2 ||
+    placements(design.slots).length - cellCount(slot) + count > frameLimit ||
+    (slot.grid?.columns === columns && slot.grid.rows === rows)) return design;
+  const visible = frameGeometry(paper,design.slots).rects[index];
+  const limit = gridLimits(visible,paper.gap);
+  if (columns > limit.columns || rows > limit.rows) return design;
+  const {x,y,width,height} = visible === paper.rects[index] ? slot : toSlot(visible,paper);
+  const previous = slot.grid ? [...slot.grid.cells, ...(slot.grid.spare ?? [])] :
+    [{ from:slot.from, ...frameStyle({mask:slot.mask, maskRotation:frameAngle(slot), stretched:!!slot.mask}) }];
+  const cells = Array.from({ length:count },(_,i) => previous[i] ?? frameStyle(previous[0]));
+  const slots = design.slots.slice();
+  slots[index] = { x,y,width,height,layer:slot.layer,grid:{ columns,rows,cells,spare:previous.slice(count) } };
+  return { ...design, slots };
+}
+
+export function ungroup(design: Design, index: number): Design {
+  const slot = design.slots[index];
+  if (!slot?.grid) return design;
+  const {columns,rows,cells,spare=[]} = slot.grid;
   const layer = slot.layer ?? index;
-  const tiles = gridLayout(cols, rows).slots.map((child, i) => ({
-    ...positionedFrame(slot, {
-      x: box.x + box.width * child.x, y: box.y + box.height * child.y,
-      width: box.width * child.width, height: box.height * child.height
-    }),
-    layer: layer + i, from: i ? undefined : slot.from
-  }));
-  const next = slots.map((other, i) => {
+  const children = grid(columns,rows,slot).map((rect,i) =>
+    ({ ...rect,...cells[i],layer:layer+i,independent:true }));
+  const slots = design.slots.flatMap((other,i): DraftSlot[] => {
+    if (i === index) return children;
     const z = other.layer ?? i;
-    return z > layer ? { ...other, layer: z + count - 1 } : other;
+    return [z > layer ? {...other,layer:z+cells.length-1} : other];
   });
-  next.splice(index, 1, ...tiles);
-  return next;
+  return { ...design,slots,hidden:[...spare,...design.hidden] };
+}
+
+export function changeMask(slot: DraftSlot, mask?: string): DraftSlot {
+  if (!slot.grid) return slot.mask === mask ? slot : {...slot, mask, stretched:false};
+  const {grid} = slot;
+  if (grid.cells.every(cell => cell.mask === mask)) return slot;
+  const replace = (cell: DraftCell) => ({...cell,mask,stretched:!!mask});
+  return {...slot,grid:{...grid,cells:grid.cells.map(replace),spare:grid.spare?.map(replace)}};
+}
+
+export function rotateObject(slot: DraftSlot): DraftSlot {
+  if (!slot.grid) return {...slot, frameRotation:((slot.frameRotation ?? 0)+90)%360};
+  const { columns,rows,cells } = slot.grid;
+  const rotated = cells.map((_,i) => {
+    const cell = cells[(rows-1-i%rows)*columns+Math.floor(i/rows)];
+    return { ...cell, frameRotation:0, maskRotation:(frameAngle(cell)+90)%360, stretched:!!cell.mask };
+  });
+  return {...slot,grid:{...slot.grid,columns:rows,rows:columns,cells:rotated}};
+}
+
+export function duplicateObject(slot: DraftSlot, rect: Rect, layer: number): DraftSlot {
+  if (!slot.grid) return { ...positionedFrame(slot,rect,false),layer,independent:slot.independent };
+  const {columns,rows,cells} = slot.grid;
+  return {...rect,layer,grid:{columns,rows,cells:cells.map(frameStyle)}};
 }
 
 export function boundRect(rect: Rect, area: Rect, minimum = minEdge): Rect {
@@ -179,6 +326,17 @@ export function boundRect(rect: Rect, area: Rect, minimum = minEdge): Rect {
   return { width, height,
     x: clamp(Math.round(rect.x), area.x, area.x + area.width - width),
     y: clamp(Math.round(rect.y), area.y, area.y + area.height - height) };
+}
+
+/** Center a dragged frame at the pointer. On the first drop it still
+ * needs room to move, even if the rest of the paper is empty. */
+export function droppedRect(paper: Geometry, x: number, y: number, aspect?: number): Rect {
+  const area = printableArea(paper);
+  const w = Math.max(minEdge,(area.width - 2*paper.gap)/3);
+  const h = Math.max(minEdge,(area.height - paper.gap)/2);
+  const width = aspect ? Math.min(w,h*aspect) : w;
+  const height = aspect ? Math.min(h,w/aspect) : h;
+  return boundRect({x:x-width/2,y:y-height/2,width,height},area);
 }
 
 // Favor open space and nearby alignment. If a layout covers the whole print,

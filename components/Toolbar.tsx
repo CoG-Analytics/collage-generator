@@ -11,7 +11,8 @@ import { frameAngle, frameStyleAt } from "@/lib/templates";
 import type { LibraryPhoto } from "@/lib/types";
 import { currentPrint, useCollageStore } from "@/store/useCollageStore";
 import { IconButton, Modal, Range, Thumb } from "./Controls";
-import { FrameIcon, FramePicker } from "./FramePicker";
+import { FrameIcon } from "./FrameLibrary";
+import { FramePicker } from "./FramePicker";
 import { ContextMenu, type MenuPosition } from "./ContextMenu";
 
 function SizePicker({ close }: { close: () => void }) {

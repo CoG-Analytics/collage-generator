@@ -12,6 +12,13 @@ const item = (page: Page, name: string) => page.getByRole("menuitem", {name, exa
 const frame = (page: Page, index: number) => button(dialog(page), "Frame " + index);
 const field = (page: Page, name: string) => dialog(page).getByLabel(name + " in inches", { exact:true });
 
+async function changeFrame(page: Page, name: string) {
+  await button(dialog(page),"Change frame").click();
+  const picker = dialog(page,"Change frame");
+  await button(picker,name).click();
+  await button(picker,"Apply").click();
+}
+
 async function set(page: Page, name: string, inches: number) {
   const input = field(page, name);
   await input.fill(String(inches));
@@ -44,7 +51,9 @@ test("four columns, local split, spacing and frame style survive reuse on anothe
   const click = (name: string) => button(page,name).click();
   await click("Edit layout");
   await click("Grid");
+  await click("Whole layout");
   await click("4 columns, 1 row");
+  await click("Ungroup");
   await set(page,"Gap",.12);
   await set(page,"Border",.2);
   const paper = (await page.locator(".design-paper").boundingBox())!;
@@ -57,9 +66,10 @@ test("four columns, local split, spacing and frame style survive reuse on anothe
     expect(Math.abs(r.height-3.6*inch)).toBeLessThan(1);
   }
   await frame(page,3).click();
-  await click("Tile frame");
+  await click("Grid");
   await click("1 column, 2 rows");
-  await click("Heart");
+  await click("Ungroup");
+  await changeFrame(page,"Heart");
   await expect(page.locator(".design-target")).toHaveCount(5);
   await expect(frame(page,3).locator(".photo-mask")).toHaveCount(1);
   await expect(button(dialog(page),"Bring forward")).toHaveCount(0);
@@ -148,7 +158,7 @@ test("dragging a shared edge, a corner or the frame itself keeps the selected pr
   await frame(page,2).press("Shift+F10");
   await item(page,"Change frame").click();
   await button(dialog(page,"Change frame"),"Arch").click();
-  await expect(dialog(page,"Change frame").locator(".frame-stage .photo-mask img")).toHaveAttribute("src",/vespa/);
+  await expect(dialog(page,"Change frame").locator(".frame-stage,img")).toHaveCount(0);
   await click("Favorite Arch");
   await expect(button(page,"Favorite Arch")).toHaveAttribute("aria-pressed","true");
   await click("Apply");
@@ -180,8 +190,7 @@ test("starting blank, sizing, rotating and duplicating frames stays independent 
   await click("Create custom");
   await expect(dialog(page).locator(".design-target")).toHaveCount(0);
   await expect(button(dialog(page),"Done")).toBeDisabled();
-  await click("Add first frame");
-  await click("Arch");
+  await click("Add Arch frame");
   await click("Rotate frame");
   await set(page,"Width",2);
   await set(page,"Height",1.5);
@@ -230,7 +239,7 @@ test("visible mask receives the click or drop, and a transparent corner shows th
   await click("Autofill");
   await click("Edit layout");
   await frame(page,2).click();
-  await click("Circle");
+  await changeFrame(page,"Circle");
   await set(page,"Width",2);
   await set(page,"Height",2);
   await set(page,"Left",.5);
@@ -312,6 +321,7 @@ test("older projects retain masks on empty, occupied and hidden frames after a r
   // Growing a legacy design in the editor can recover its hidden frame.
   await button(page,"Edit layout").click();
   await button(dialog(page),"Grid").click();
+  await button(page,"Whole layout").click();
   await button(page,"3 columns, 1 row").click();
   await button(dialog(page),"Done").click();
   await expect(button(page,"Edit photo 3")).toHaveAttribute("aria-description",/Beach.*Arch/);
@@ -340,14 +350,15 @@ test("the editable layout, grid, frame library and inline layout name support ke
   await page.keyboard.press("ArrowRight");
   await expect(button(page,"4 columns, 1 row")).toBeFocused();
   await page.keyboard.press("Enter");
-  await expect(dialog(page).locator(".design-target")).toHaveCount(4);
+  await button(page,"Ungroup").press("Enter");
+  await expect(dialog(page).locator(".design-target")).toHaveCount(6);
   await frame(page,2).press("Enter");
   await expect(frame(page,2)).toHaveAttribute("aria-pressed","true");
   await frame(page,2).press("Shift+F10");
-  await expect(item(page,"Tile frame")).toBeVisible();
+  await expect(item(page,"Grid")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(dialog(page)).toBeVisible();
-  await button(page,"More frames").press("Enter");
+  await button(dialog(page),"Change frame").press("Enter");
   await check();
   await page.keyboard.press("Escape");
   await expect(dialog(page)).toBeVisible();
@@ -371,23 +382,28 @@ test.describe("small touch screens", () => {
     await tap("Layouts");
     await tap("Edit layout");
     await tap("Grid");
+    await tap("Whole layout");
     await tap("4 columns, 1 row");
+    await tap("Ungroup");
     await frame(page,3).tap();
-    await tap("Tile frame");
+    await tap("Grid");
     await tap("1 column, 2 rows");
+    await tap("Ungroup");
+    await tap("Change frame");
     await tap("Circle");
-    await tap("More frames");
+    await tap("Apply");
+    await tap("Change frame");
     const picker=dialog(page,"Change frame");
     await picker.getByLabel("Search frames").fill("handmade");
     await button(picker,"Handmade heart").tap();
-    await expect(picker.locator(".frame-stage .photo-mask")).toBeVisible();
+    await expect(picker.locator("img,.frame-stage")).toHaveCount(0);
     expect(await picker.evaluate(node=>node.scrollWidth-node.clientWidth)).toBeLessThanOrEqual(1);
     await button(picker,"Cancel").tap();
-    await expect(button(dialog(page),"Circle")).toHaveAttribute("aria-pressed","true");
+    await expect(button(dialog(page),"Change frame")).toHaveAttribute("title",/Circle/);
     await expect(frame(page,3).locator(".photo-mask")).toHaveCount(1);
     for (const width of [320,390,430]) {
       await page.setViewportSize({width,height:width===320?568:844});
-      for (const name of ["Add frame","Grid","Tile frame","Done","More frames"]) {
+      for (const name of ["Add Rectangle frame","Grid","Done","Change frame"]) {
         const rect=(await button(dialog(page),name).boundingBox())!;
         expect(rect.x).toBeGreaterThanOrEqual(0);
         expect(rect.x+rect.width).toBeLessThanOrEqual(width);
@@ -419,7 +435,7 @@ test("offline file keeps the layout and all its masks when reopened without a ne
   await page.goto(pathToFileURL(resolve("offline/CoG Design Studio.html")).href);
   await openSample(page);
   await button(page,"Edit layout").click();
-  await button(dialog(page),"Circle").click();
+  await changeFrame(page,"Circle");
   await set(page,"Width",2);
   await set(page,"Height",1);
   await page.getByLabel("Layout name").fill("Offline frames");
@@ -465,7 +481,7 @@ test("layout filters and Create custom stay put as results change and scroll", a
   await button(picker,"3").click();
   await create.click();
   await expect(dialog(page).locator(".design-target")).toHaveCount(0);
-  await expect(button(dialog(page),"Add frame")).toBeFocused();
+  await expect(button(dialog(page),"Grid")).toBeFocused();
   await button(dialog(page),"Cancel").click();
   await button(page,"View all").click();
   await expect(button(picker,"3")).toHaveAttribute("aria-pressed","true");
@@ -480,10 +496,12 @@ test("Done saves one named layout, and editing it leaves existing prints indepen
   await click("Edit layout");
   await expect(title).toHaveValue("Layout 1");
   await click("Grid");
+  await click("Whole layout");
   await click("3 columns, 1 row");
+  await click("Ungroup");
   for (let i=1; i<=3; i++) {
     await frame(page,i).click();
-    await click("Heart");
+    await changeFrame(page,"Heart");
   }
   await click("Rotate frame");
   await click("Done");
@@ -502,7 +520,7 @@ test("Done saves one named layout, and editing it leaves existing prints indepen
   await click("Add print");
   await click("Edit layout");
   await title.fill("Summer hearts");
-  await click("Circle");
+  await changeFrame(page,"Circle");
   await click("Done");
   const updated = await templates();
   expect(updated).toHaveLength(1);
@@ -516,7 +534,7 @@ test("Done saves one named layout, and editing it leaves existing prints indepen
   await expect(dialog(page,"Layouts").locator(".saved-card")).toHaveCount(1);
   await expect(dialog(page,"Layouts").locator(".catalog-item")).toHaveCount(0);
   await click("Create custom");
-  await click("Add first frame");
+  await click("Add Rectangle frame");
   await title.fill("  summer HEARTS ");
   await click("Done");
   await expect(title).toBeFocused();
@@ -528,17 +546,17 @@ test("Done saves one named layout, and editing it leaves existing prints indepen
   await expect(button(dialog(page,"Layouts"),"Custom")).toHaveAttribute("aria-pressed","true");
   await click("Create custom");
   await expect(title).toHaveValue("Layout 2");
-  await click("Add first frame");
+  await click("Add Rectangle frame");
   await title.fill("Abandoned");
   await click("Cancel");
   expect(await templates()).toHaveLength(2);
 });
 
-test("a heart can be resized one axis at a time, locked, turned and tiled without leaving its selected bounds", async ({page}) => {
+test("a heart can be resized one axis at a time, locked, turned and repeated in a grid without leaving its selected bounds", async ({page}) => {
   const click = (name: string) => button(page,name).click();
   await openSample(page);
   await click("Edit layout");
-  await click("Heart");
+  await changeFrame(page,"Heart");
   const lock = button(dialog(page),"Lock proportions");
   await expect(lock).toHaveAttribute("aria-pressed","false");
   const h = await field(page,"Height").inputValue();
@@ -555,24 +573,28 @@ test("a heart can be resized one axis at a time, locked, turned and tiled withou
   await expect(field(page,"Height")).toHaveValue("2.4");
   await click("Rotate frame");
   const old = (await dialog(page).locator(".frame-selection").boundingBox())!;
-  await click("Tile frame");
+  await click("Grid");
   await button(page,"3 columns, 2 rows").hover();
   await expect(page.locator(".grid-map [data-fill=true] svg")).toHaveCount(6);
   await click("3 columns, 2 rows");
-  const tiles = await bounds(dialog(page).locator(".design-target"));
+  const tiles = await bounds(dialog(page).locator(".design-target .slot"));
   expect(tiles).toHaveLength(8);
   expect(Math.abs(tiles[0].x-old.x)).toBeLessThan(1);
   expect(Math.abs(tiles[0].y-old.y)).toBeLessThan(1);
   expect(Math.abs(tiles[5].x+tiles[5].width-old.x-old.width)).toBeLessThan(1);
   expect(Math.abs(tiles[5].y+tiles[5].height-old.y-old.height)).toBeLessThan(1);
   await expect(dialog(page).locator(".photo-mask")).toHaveCount(6);
-  await expect(frame(page,1).locator("img")).toHaveAttribute("src",/manarola/);
-  await expect(frame(page,2).locator("img")).toHaveCount(0);
-  await expect(frame(page,7).locator("img")).toHaveAttribute("src",/lemons/);
-  await button(dialog(page),"Undo").click();
+  await expect(dialog(page).locator("img")).toHaveCount(0);
+  await expect(button(page,"Grid 1").locator(".slot")).toHaveCount(6);
   await expect(dialog(page).locator(".design-target")).toHaveCount(3);
+  await button(dialog(page),"Undo").click();
+  await expect(frame(page,1).locator(".slot")).toHaveCount(1);
   await button(dialog(page),"Redo").click();
   await click("Done");
+  const printed = page.locator(".paper .slot");
+  await expect(printed.nth(0).locator("img")).toHaveAttribute("src",/manarola/);
+  await expect(printed.nth(1).locator("img")).toHaveCount(0);
+  await expect(printed.nth(6).locator("img")).toHaveAttribute("src",/lemons/);
   await expect(page.locator(".page-list button")).toHaveCount(3);
   await expect(page.locator(".paper .photo-mask")).toHaveCount(6);
   await click("Edit photo 1");
@@ -595,7 +617,7 @@ test("custom favorites share the palette with presets, follow renames and disapp
   const custom = page.locator(".layout-palette .layout-option");
   await openSample(page);
   await click("Edit layout");
-  await click("Heart");
+  await changeFrame(page,"Heart");
   await click("Done");
   await click("Favorite this layout");
   await expect(button(page,"Remove from favorites")).toHaveAttribute("aria-pressed","true");

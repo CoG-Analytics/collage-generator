@@ -18,7 +18,7 @@ A project contains a photo library and an ordered set of prints.
 | Print | A canvas with a paper size, paper color, border, gap and an arrangement of frames. |
 | Frame | A position, size, stacking order and clipping mask. It holds one photo or stays empty. A rectangle is the default frame. |
 | Placement | One use of a photo, with its own crop, zoom, rotation and flips. Two placements of the same original can look different. |
-| Layout | The print’s arrangement of frames. Presets and custom layouts use the same geometry. Saving a layout copies its frames, paper size and spacing. Photos and crops stay in the project. |
+| Layout | The print’s arrangement of frames. Presets and custom layouts use the same geometry. Saving a layout copies its frames, grid groups, paper size and spacing. Photos, crops and paper color stay with the print. |
 
 The print owns its layout even if a saved copy is renamed or deleted. Replacing or swapping photos keeps the destination frames in place. Changing a frame leaves the original in Photos untouched.
 
@@ -26,10 +26,13 @@ The print owns its layout even if a saved copy is renamed or deleted. Replacing 
 
 - Choose **Layout → Edit** to change the current print's frames. On a phone, tap **Layouts → Edit**. Use **View all → Create custom** for an empty canvas.
 - **View all** keeps the filters above the scrolling results. **Custom** shows layouts saved in this browser. Use the heart next to a preset or a custom layout to put it in **Favorites** and the sidebar.
-- **Grid** arranges the whole print in up to six columns and six rows. **Tile** divides the selected frame within its visible edges, keeping its mask, orientation and the print’s gap. Its photo stays in the first tile and the remaining tiles start empty. To recreate **Large left**, choose a two-column grid, select the right frame and tile it into two rows.
-- **Add frame** adds an empty frame. **Duplicate frame** copies its size and mask into another empty frame. Each print supports up to 100 frames. Drag to position it, resize with the handles, or enter **Width**, **Height**, **Left** and **Top** in inches. The arrow keys move the selected frame by 0.01 in, or 0.1 in with Shift.
+- Drag a frame from **Add frame** onto the canvas, or click, tap or press Enter to add it. On a phone, swipe across the frames to browse. Search and categories narrow the choices. **Change frame** replaces the selected mask. The editor shows just the frames. Return to the print to see photos and paper color.
+- **Grid** repeats the selected frame within its visible bounds. Choose up to six columns and six rows. The cells keep the mask, rotation and gap. On the print, the original photo stays in the first cell and the new cells start empty. Each cell accepts its own photo.
+- Move or resize the grid as one object. Choose **Grid** again to change the row or column count. **Ungroup** releases the frames in place, so you can adjust any one of them independently. **Undo** restores the group.
+- On an empty canvas, **Grid** fills the printable area. To rebuild an existing layout, choose **Grid → Whole layout**. To recreate **Large left**, start with two columns, choose **Ungroup**, select the right frame and use **Grid** to give it two rows.
+- **Duplicate frame** and **Duplicate grid** copy the selected arrangement with empty frames. Each print supports up to 100 frames. Drag to position, resize with the handles, or enter **Width**, **Height**, **Left** and **Top** in inches. The arrow keys move the selection by 0.01 in, or 0.1 in with Shift.
 - A double arrow on a shared edge resizes adjoining frames together. A corner resizes just the selected frame. **Gap** controls the space between adjoining frames. **Border** controls the margin around the print.
-- Select a frame and choose a frame type or **More frames**. Preview the photo, search the library or favorite a frame with the heart. When frames overlap, use **Bring forward** or **Send backward**. The frame number menu also selects covered frames.
+- When frames overlap, use **Bring forward** or **Send backward**. The frame number menu also selects covered frames. To favorite a mask, choose **Change frame**, select the mask and click the heart.
 - Edit the suggested name in the header or keep it. **Done** saves the layout in **Custom** and applies it to the current print as one undoable change. Editing an existing custom layout updates that entry. Other prints retain their own copies. **Cancel** discards a draft. On different paper sizes you can fit the layout to the current print or use its saved size.
 
 ## Print

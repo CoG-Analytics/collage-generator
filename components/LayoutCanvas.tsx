@@ -1,16 +1,16 @@
 "use client";
 
-import { useRef, useState, type CSSProperties, type PointerEvent } from "react";
-import { ArrowLeftRight, ArrowUpDown, Plus } from "lucide-react";
+import { useRef, useState, type CSSProperties, type PointerEvent, type RefObject } from "react";
+import { ArrowLeftRight, ArrowUpDown } from "lucide-react";
 import { adjustRect, moveDivider, sharedEdge, resizeNeighbors, type Divider, type Guides, type Handle } from "@/lib/adjust";
-import { type Design, type Geometry, positionedFrame, toSlot } from "@/lib/design";
+import { type Design, type Geometry, minimumSize, positionedFrame, toSlot } from "@/lib/design";
 import { DPI } from "@/lib/constants";
 import { getFrame } from "@/lib/frames";
-import { composeFrame, hasCutout, slotStyle } from "@/lib/layout";
-import { pictureIn } from "@/lib/photos";
-import type { PrintSheet, Rect } from "@/lib/types";
+import { hasCutout, slotStyle } from "@/lib/layout";
+import { frameStyle } from "@/lib/templates";
+import type { Rect } from "@/lib/types";
 import { isMenuKey, menuPosition, type MenuPosition } from "./ContextMenu";
-import { EmptyFrame, Picture } from "./Print";
+import { EmptyFrame } from "./FrameView";
 import { captureTouchDrag } from "./useCropGestures";
 
 const handles: Handle[] = ["nw","n","ne","e","se","s","sw","w"];
@@ -30,7 +30,8 @@ interface Drag {
 }
 
 interface CanvasProps {
-  sheet: PrintSheet;
+  board: RefObject<HTMLDivElement | null>;
+  parts: Rect[][];
   draft: Design;
   paper: Geometry;
   visible: Geometry;
@@ -40,19 +41,20 @@ interface CanvasProps {
   showMenu: (index: number, position: MenuPosition) => void;
   preview: (draft: Design | null) => void;
   commit: (draft: Design, index: number) => void;
-  add: () => void;
 }
 
-export function LayoutCanvas({ sheet, draft, paper, visible, selected, locked, select, showMenu, preview, commit, add }: CanvasProps) {
+export function LayoutCanvas({ board, parts, draft, paper, visible, selected, locked, select, showMenu, preview, commit }: CanvasProps) {
   const {width, height, rects} = paper;
-  const frames = draft.slots.map((slot,i) => composeFrame(rects[i], slot, slot.layer ?? i,
-    slot.from === undefined ? null : sheet.photos[slot.from]));
-  const board = useRef<HTMLDivElement>(null);
+  const frames = draft.slots.map((slot,i) => ({rect:rects[i],layer:slot.layer ?? i,...frameStyle(slot)}));
   const gesture = useRef<Drag | null>(null);
   const [guides, setGuides] = useState<Guides>();
-  const dividerFor = (edge: Handle) => selected !== null && !locked &&
-    visible.rects[selected] === rects[selected] && !getFrame(draft.slots[selected].mask)?.aspect ?
-    sharedEdge(visible,selected,edge) : undefined;
+  const dividerFor = (edge: Handle) => {
+    if (selected === null || locked || visible.rects[selected] !== rects[selected] ||
+      getFrame(draft.slots[selected].mask)?.aspect) return;
+    const divider = sharedEdge(visible,selected,edge);
+    if (divider && [...divider.before,...divider.after].every(i =>
+      !draft.slots[i].grid && !draft.slots[i].independent)) return divider;
+  };
   const begin = (e: PointerEvent, index: number, handle: Drag["handle"]) => {
     const node = board.current;
     if (!node || e.button !== 0 || !e.isPrimary || gesture.current) return;
@@ -85,7 +87,7 @@ export function LayoutCanvas({ sheet, draft, paper, visible, selected, locked, s
       return;
     }
     const {rect,guides} = adjustRect(g.paper,g.index,g.handle,dx/g.scale,dy/g.scale,
-      e.altKey ? 0 : 5/g.scale,locked || e.shiftKey);
+      e.altKey ? 0 : 5/g.scale,locked || e.shiftKey,minimumSize(g.draft.slots[g.index],g.paper.gap));
     const slots = g.draft.slots.slice();
     slots[g.index] = { ...slots[g.index], ...positionedFrame(slots[g.index],toSlot(rect,g.paper),g.handle !== "move") };
     const next = { ...g.draft, slots };
@@ -106,16 +108,17 @@ export function LayoutCanvas({ sheet, draft, paper, visible, selected, locked, s
     if (e.target === e.currentTarget && e.button === 0) select(null);
   }}>
     <div className="design-paper" ref={board} data-moving={!!guides || undefined}
-      style={{"--ratio":width/height, backgroundColor:sheet.background} as CSSProperties}
+      style={{"--ratio":width/height} as CSSProperties}
       onPointerDown={e => { if (e.target === e.currentTarget && e.button === 0) select(null); }}
       onPointerMove={e => drag(e)} onPointerUp={e => drag(e,true)}
       onPointerCancel={e => { if (e.pointerId === gesture.current?.id) cancel(); }}
       onLostPointerCapture={e => { if (e.pointerId === gesture.current?.id) cancel(); }}>
       {frames.map((frame,i) => {
-        const photo = pictureIn(frame);
-        return <button className="design-target" key={i} data-index={i} aria-label={"Frame " + (i+1)}
+        const group = draft.slots[i].grid;
+        return <button className="design-target" key={i} data-index={i} data-grid={group ? group.columns+"x"+group.rows : undefined}
+          aria-label={(group ? "Grid " : "Frame ") + (i+1)}
           data-cutout={hasCutout(frame,frames) || undefined}
-          aria-description={inches(visible.rects[i].width) + " × " + inches(visible.rects[i].height) + " in" + (photo ? " · " + photo.source.name : "")}
+          aria-description={inches(visible.rects[i].width) + " × " + inches(visible.rects[i].height) + " in" + (group ? " · " + group.columns + " × " + group.rows : "")}
           aria-pressed={selected === i} style={{...position(frame.rect), zIndex:frame.layer}}
           ref={captureTouchDrag}
           onPointerDown={e => begin(e,i,"move")}
@@ -124,9 +127,13 @@ export function LayoutCanvas({ sheet, draft, paper, visible, selected, locked, s
             if (isMenuKey(e)) showMenu(i,menuPosition(e));
           }}
           onContextMenu={e => showMenu(i,menuPosition(e))}>
-          <span className="slot">
-            {photo ? <Picture photo={photo} rect={frame.rect} /> : <EmptyFrame frame={frame} editing />}
-          </span>
+          {parts[i].map((part,j) => {
+            const { x,y,width,height } = frame.rect;
+            const box = {...part,x:part.x-x,y:part.y-y};
+            return <span className="slot" key={j} style={slotStyle(box,width,height)}>
+              <EmptyFrame frame={group ? {rect:part,...frameStyle(group.cells[j])} : frame} editing />
+            </span>;
+          })}
         </button>;
       })}
       {active && selected !== null && <div className="frame-selection" style={position(active)}>
@@ -143,7 +150,6 @@ export function LayoutCanvas({ sheet, draft, paper, visible, selected, locked, s
       </div>}
       {guides?.x !== undefined && <div aria-hidden="true" className="snap-line snap-x" style={{left:100*guides.x/width+"%"}} />}
       {guides?.y !== undefined && <div aria-hidden="true" className="snap-line snap-y" style={{top:100*guides.y/height+"%"}} />}
-      {!rects.length && <button className="add-first-frame" aria-label="Add first frame" onClick={add}><Plus /> Add frame</button>}
     </div>
   </div>;
 }

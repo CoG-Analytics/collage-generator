@@ -1,26 +1,29 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { ArrowDownToLine, ArrowUpToLine, ChevronDown, Copy, Grid2X2, Grid3X3, Pencil,
-  Plus, Redo2, RotateCw, Image as FrameImage, Trash2, Undo2, X } from "lucide-react";
+import { ArrowDownToLine, ArrowUpToLine, ChevronDown, Copy, Grid2X2, Pencil,
+  Redo2, RotateCw, Shapes, Trash2, Undo2, Ungroup, X } from "lucide-react";
 import { measure } from "@/lib/adjust";
 import { DPI, makeId } from "@/lib/constants";
-import { blankDesign, changeLayer, designFrom, draftSettings, frameGeometry, frameLimit, gridDesign, newSlot, positionedFrame, printableArea,
-  removeSlot, tileLimits, tileFrame, templateFrom, toSlot, type Design } from "@/lib/design";
+import { blankDesign, cellCount, changeLayer, changeMask, designFrom, designGeometry, draftSettings,
+  duplicateObject, frameLimit, gridDesign, gridFrame, gridLimits, minimumSize, newSlot, objectIndex, positionedFrame,
+  printableArea, removeSlot, rotateObject, templateFrom, toSlot, ungroup, type Design, type DraftSlot } from "@/lib/design";
 import { layerNeighbors, printGeometry } from "@/lib/layout";
-import type { FrameSpec, Rect } from "@/lib/types";
+import type { Rect } from "@/lib/types";
 import { currentPrint, useCollageStore } from "@/store/useCollageStore";
 import { IconButton, Modal } from "./Controls";
 import { ContextMenu, type MenuPosition } from "./ContextMenu";
 import { LayoutCanvas } from "./LayoutCanvas";
-import { FrameOptions, FrameSelect, Measurements, ChangeFrame, GridChoice } from "./LayoutControls";
+import { FramePalette } from "./FramePalette";
+import { useFrameFavorites } from "./FrameLibrary";
+import { FrameButton, FrameSelect, Measurements, ChangeFrame, GridChoice } from "./LayoutControls";
 import { nextLayoutName, type TemplateBook } from "./SavedLayouts";
 import { SpacingRows } from "./SpacingRows";
 
 type Selection = number | null;
 interface Step { draft: Design; selected: Selection }
 interface History { past: Step[]; active: Step; future: Step[]; group?: string }
-type Dialog = "frame" | "grid" | "tile" | null;
+type Dialog = "frame" | "grid" | null;
 
 function start(draft: Design, selected: Selection): History {
   return { past: [], active: { draft, selected }, future: [] };
@@ -30,10 +33,13 @@ export function LayoutEditor({ index, blank, book, close, onSaveError }: {
   index?: number; blank?: boolean; book: TemplateBook; close: () => void; onSaveError: () => void;
 }) {
   const sheet = useCollageStore(currentPrint);
-  const { selected: photo, applyTemplate } = useCollageStore();
+  const { selected: position, applyTemplate } = useCollageStore();
+  const board = useRef<HTMLDivElement>(null);
+  const library = useFrameFavorites();
   const [history, setHistory] = useState(() => {
     const initial = designFrom(sheet);
-    return start(blank ? blankDesign(initial) : initial, blank ? null : index ?? photo ?? 0);
+    const object = objectIndex(initial.slots,index ?? position ?? 0);
+    return start(blank ? blankDesign(initial) : initial, blank || object < 0 ? null : object);
   });
   const { active, past, future } = history;
   const [preview,setPreview] = useState<Design | null>(null);
@@ -53,18 +59,20 @@ export function LayoutEditor({ index, blank, book, close, onSaveError }: {
   const draft = preview ?? active.draft;
   const { selected } = active;
   const { slots } = draft;
-  const settings = draftSettings(sheet,draft);
-  const paper = printGeometry(settings);
+  const {settings,paper,parts,visible} = designGeometry(sheet,draft);
   const area = printableArea(paper);
-  const visible = frameGeometry(paper, slots);
   const count = slots.length;
   const selectedFrame = selected === null ? undefined : slots[selected];
+  const grid = selectedFrame?.grid;
+  const subject = grid ? "grid" : "frame";
   const rect = selected === null ? undefined : visible.rects[selected];
   const { behind, ahead } = selected === null ? {} : layerNeighbors(slots,visible.rects,selected);
   const overlaps = behind !== undefined || ahead !== undefined;
-  const full = count >= frameLimit;
-  const limits = rect && tileLimits(rect,paper.gap);
-  const canTile = !full && !!limits && limits.columns * limits.rows > 1;
+  const remaining = frameLimit - parts.flat().length;
+  const limits = rect && gridLimits(rect,paper.gap);
+  const canGrid = !selectedFrame || (!!limits && limits.columns*limits.rows > 1 && (!!grid || remaining > 0));
+  const canDuplicate = !!selectedFrame && remaining >= cellCount(selectedFrame);
+  const canRotate = !grid || !!limits && grid.rows <= limits.columns && grid.columns <= limits.rows;
   const select = (selected: Selection) => setHistory(s =>
     s.active.selected === selected ? s : {...s, group:undefined, active:{...s.active,selected}});
   const change = (next: Design, selection: Selection = selected, group?: string) => {
@@ -81,7 +89,7 @@ export function LayoutEditor({ index, blank, book, close, onSaveError }: {
   const redo = () => setHistory(s => s.future.length ? {
     active:s.future.at(-1)!, past:[...s.past,s.active], future:s.future.slice(0,-1)
   } : s);
-  const update = (patch: Partial<FrameSpec>, group?: string) => {
+  const update = (patch: Partial<DraftSlot>, group?: string) => {
     if (selected === null) return;
     const next = slots.slice();
     next[selected] = {...next[selected], ...patch};
@@ -89,22 +97,30 @@ export function LayoutEditor({ index, blank, book, close, onSaveError }: {
   };
   const setField = (field: keyof Rect, value: number, group?: string) => {
     if (!rect || !selectedFrame) return;
-    const next = measure(rect,field,value,area,locked);
+    const next = measure(rect,field,value,area,locked,minimumSize(selectedFrame,paper.gap));
     if (next.x !== rect.x || next.y !== rect.y || next.width !== rect.width || next.height !== rect.height)
       update(positionedFrame(selectedFrame,toSlot(next,paper),field === "width" || field === "height"), group);
   };
   const setMask = (mask?: string) => {
-    if (selectedFrame && selectedFrame.mask !== mask) update({mask, stretched: false});
+    if (!selectedFrame) return;
+    const next = changeMask(selectedFrame,mask);
+    if (next !== selectedFrame) update(next);
   };
   const turn = () => {
-    if (selectedFrame) update({ frameRotation: ((selectedFrame.frameRotation ?? 0)+90)%360 });
+    if (selectedFrame) update(rotateObject(selectedFrame));
   };
-  const add = (duplicate = false) => {
-    if (full) return;
-    const from = duplicate ? selected ?? undefined : undefined;
-    const rect = newSlot(visible,from);
-    const slot = { ...(from === undefined ? rect : positionedFrame(slots[from],rect,false)), layer:count };
+  const add = (mask?: string, rect?: Rect) => {
+    if (remaining < 1) return;
+    const slot = { ...(rect ? toSlot(rect,paper) : newSlot(visible)), mask, layer:count };
     change({...draft, slots:[...slots,slot]}, count);
+  };
+  const duplicate = () => {
+    if (selected === null || !selectedFrame || !canDuplicate) return;
+    const slot = duplicateObject(selectedFrame,newSlot(visible,selected),count);
+    change({...draft, slots:[...slots,slot]}, count);
+  };
+  const release = () => {
+    if (grid && selected !== null) change(ungroup(draft,selected));
   };
   const remove = () => {
     if (selected === null) return;
@@ -115,9 +131,10 @@ export function LayoutEditor({ index, blank, book, close, onSaveError }: {
     const next = changeLayer(slots,selected,layer);
     if (next !== slots) change({...draft,slots:next});
   };
-  const chooseGrid = (columns: number, rows: number) => {
-    if (dialog === "tile" && selected !== null) {
-      change({...draft, slots:tileFrame(slots,selected,columns,rows,paper)});
+  const chooseGrid = (columns: number, rows: number, whole: boolean) => {
+    if (!whole && selected !== null) {
+      const next = gridFrame(draft,selected,columns,rows,paper);
+      if (next !== draft) change(next);
     } else change(gridDesign(draft,columns,rows),0);
     setDialog(null);
   };
@@ -143,12 +160,12 @@ export function LayoutEditor({ index, blank, book, close, onSaveError }: {
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement;
-      if (dialog || menu || target.closest("input,select,textarea") || preview) return;
+      if (e.defaultPrevented || dialog || menu || target.closest("input,select,textarea") || preview) return;
       if (e.ctrlKey || e.metaKey) {
         switch (e.key.toLowerCase()) {
           case "z": e.preventDefault(); if (e.shiftKey) redo(); else undo(); break;
           case "y": e.preventDefault(); redo(); break;
-          case "d": e.preventDefault(); if (selectedFrame) add(true); break;
+          case "d": e.preventDefault(); duplicate(); break;
         }
         return;
       }
@@ -197,34 +214,38 @@ export function LayoutEditor({ index, blank, book, close, onSaveError }: {
     <div className="design-workarea">
       <div className="design-main">
         <div className="toolbar design-tools" role="group" aria-label="Layout tools">
-          <button data-initial-focus={!full || undefined} className="create-frame" onClick={() => add()} disabled={full}><Plus />Add frame</button>
-          <i />
-          <button data-initial-focus={full || undefined} onClick={() => setDialog("grid")}><Grid2X2 />Grid<ChevronDown className="chevron" /></button>
-          <button aria-label="Tile frame" disabled={!canTile} onClick={() => setDialog("tile")}>
-            <Grid3X3 />Tile<ChevronDown className="chevron" /></button>
+          <button data-initial-focus disabled={!canGrid} onClick={() => setDialog("grid")}>
+            <Grid2X2 />Grid<ChevronDown className="chevron" />
+          </button>
+          {grid && <button className="release-grid" onClick={release}><Ungroup />Ungroup</button>}
+          {selectedFrame && <>
+            <i />
+            <FrameButton slot={selectedFrame} change={() => setDialog("frame")} />
+            <i />
+            <IconButton label={"Rotate " + subject} disabled={!canRotate} onClick={turn}><RotateCw /></IconButton>
+            <IconButton label={"Duplicate " + subject} disabled={!canDuplicate} onClick={duplicate}><Copy /></IconButton>
+            <IconButton label={"Delete " + subject} onClick={remove}><Trash2 /></IconButton>
+          </>}
         </div>
-        <LayoutCanvas sheet={sheet} draft={draft} paper={paper} selected={selected} select={select}
-          locked={locked} visible={visible} preview={setPreview} commit={change} showMenu={showMenu} add={() => add()} />
+        <LayoutCanvas board={board} parts={parts} draft={draft} paper={paper} selected={selected} select={select}
+          locked={locked} visible={visible} preview={setPreview} commit={change} showMenu={showMenu} />
       </div>
       <aside className="frame-inspector" aria-label="Layout settings">
+        <FramePalette board={board} paper={visible} full={remaining <= 0} add={add} favorites={library.favorites} />
         {selected !== null && selectedFrame && rect ? <>
           <section className="frame-properties">
             <div className="inspector-heading">
               <FrameSelect slots={slots} index={selected} select={select} />
-              <IconButton label="Rotate frame" onClick={turn}><RotateCw /></IconButton>
-              <IconButton label="Duplicate frame" disabled={full} onClick={() => add(true)}><Copy /></IconButton>
-              <IconButton label="Delete frame" onClick={remove}><Trash2 /></IconButton>
+              {grid && <span className="grid-size">{grid.columns} × {grid.rows}</span>}
             </div>
-            <FrameOptions value={selectedFrame.mask} change={setMask} more={() => setDialog("frame")} />
             <Measurements rect={rect} locked={locked} toggle={() => setLocked(!locked)} set={setField} />
           </section>
           {overlaps && <section className="frame-order">
             <button disabled={behind === undefined} onClick={() => layerTo(behind)}><ArrowDownToLine />Send backward</button>
             <button disabled={ahead === undefined} onClick={() => layerTo(ahead)}><ArrowUpToLine />Bring forward</button>
           </section>}
-        </> : <section className="frame-count">
-          {count ? <button className="secondary" onClick={() => select(0)}>Select frame</button> :
-            <button className="secondary" onClick={() => setDialog("grid")}><Grid2X2 />Choose a grid</button>}
+        </> : count > 0 && <section className="frame-count">
+          <button className="secondary" onClick={() => select(0)}>Select frame</button>
         </section>}
         <section className="spacing-panel">
           <h3>Spacing</h3>
@@ -234,21 +255,20 @@ export function LayoutEditor({ index, blank, book, close, onSaveError }: {
       </aside>
     </div>
     {menu && <ContextMenu position={menu} label="Frame actions" close={() => setMenu(undefined)}>
-      <button role="menuitem" onClick={() => setDialog("frame")}><FrameImage />Change frame</button>
-      <button role="menuitem" onClick={turn}><RotateCw />Rotate frame</button>
-      <button role="menuitem" disabled={!canTile} onClick={() => setDialog("tile")}><Grid3X3 />Tile frame</button>
-      <button role="menuitem" disabled={full} onClick={() => add(true)}><Copy />Duplicate frame</button>
+      <button role="menuitem" onClick={() => setDialog("frame")}><Shapes />{grid ? "Change frames" : "Change frame"}</button>
+      <button role="menuitem" disabled={!canRotate} onClick={turn}><RotateCw />Rotate {subject}</button>
+      <button role="menuitem" disabled={!canGrid} onClick={() => setDialog("grid")}><Grid2X2 />Grid</button>
+      {grid && <button role="menuitem" onClick={release}><Ungroup />Ungroup</button>}
+      <button role="menuitem" disabled={!canDuplicate} onClick={duplicate}><Copy />Duplicate {subject}</button>
       {behind !== undefined && <button role="menuitem" onClick={() => layerTo(behind)}><ArrowDownToLine />Send backward</button>}
       {ahead !== undefined && <button role="menuitem" onClick={() => layerTo(ahead)}><ArrowUpToLine />Bring forward</button>}
-      <button className="danger" role="menuitem" onClick={remove}><Trash2 />Delete frame</button>
+      <button className="danger" role="menuitem" onClick={remove}><Trash2 />Delete {subject}</button>
     </ContextMenu>}
-    {dialog === "frame" && selected !== null && selectedFrame && <ChangeFrame
-      frame={selectedFrame} rect={paper.rects[selected]} background={sheet.background}
-      photo={selectedFrame.from === undefined ? null : sheet.photos[selectedFrame.from]}
-      change={setMask} close={() => setDialog(null)} />}
-    {(dialog === "tile" || dialog === "grid") && <GridChoice frame={dialog === "tile" ? selectedFrame : undefined}
-      limits={dialog === "tile" ? limits : undefined}
-      maxCount={dialog === "tile" ? frameLimit-count+1 : frameLimit} change={chooseGrid}
-      blank={() => { change(blankDesign(draft),null); setDialog(null); }} close={() => setDialog(null)} />}
+    {dialog === "frame" && selectedFrame && <ChangeFrame frame={selectedFrame}
+      library={library} change={setMask} close={() => setDialog(null)} />}
+    {dialog === "grid" && <GridChoice frame={selectedFrame} limits={limits}
+      maxCount={remaining+(selectedFrame ? cellCount(selectedFrame) : 0)} change={chooseGrid}
+      blank={count ? () => { change(blankDesign(draft),null); setDialog(null); } : undefined}
+      close={() => setDialog(null)} />}
   </Modal>;
 }

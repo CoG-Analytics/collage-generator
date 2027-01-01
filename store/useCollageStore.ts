@@ -3,7 +3,7 @@
 import { create } from "zustand";
 import { blankPrint, makeId, newProject, resetCrop } from "@/lib/constants";
 import { customLayout, frameStyleAt, frameStyle, getLayout, withMask } from "@/lib/templates";
-import { applyDesign, designFrom, templateFrom, type Design } from "@/lib/design";
+import { applyDesign, designFrom, placements, templateFrom, type Design } from "@/lib/design";
 import { clamp } from "@/lib/layout";
 import { getFrame } from "@/lib/frames";
 import { capacity, fillPlan, onPrint, putAt, unusedPhotos, visiblePhotos, withPicture } from "@/lib/photos";
@@ -90,6 +90,7 @@ export const useCollageStore = create<Editor>((set, get) => ({
     const sheet = { ...project.prints[page], ...patch };
     delete sheet.starter;
     if (!sheet.custom) delete sheet.custom;
+    if (!sheet.gridReserves) delete sheet.gridReserves;
     if (!sheet.frameStyles || !Object.keys(sheet.frameStyles).length) delete sheet.frameStyles;
     if (patch.photoSize === undefined && ["border", "gap", "layout", "width", "height"].some(key => key in patch)) {
       delete sheet.photoSize;
@@ -228,7 +229,7 @@ export const useCollageStore = create<Editor>((set, get) => ({
     const active = customLayout(sheet);
     const custom = active ? templateFrom(sheet, designFrom(sheet), active.name, active.id) :
       sheet.custom ?? (styled ? templateFrom(sheet,designFrom(sheet)) : undefined);
-    get().editPrint({ layout, custom, frameStyles: undefined, photoSize,
+    get().editPrint({ layout, custom, frameStyles: undefined, gridReserves: undefined, photoSize,
       ...(photoSize && { border: 0, gap: 0 }) }, { selected: null });
   },
   applyTemplate: (template, draft, paperSize) => {
@@ -236,7 +237,7 @@ export const useCollageStore = create<Editor>((set, get) => ({
     const { editPrint, selected } = get();
     const sheet = currentPrint(get());
     const patch = applyDesign(sheet, template, draft);
-    const index = draft?.slots.findIndex(slot => slot.from === selected) ?? -1;
+    const index = draft ? placements(draft.slots).findIndex(slot => slot.from === selected) : -1;
     editPrint({ ...patch, ...(paperSize && { width: template.width, height: template.height }) },
       { selected: index < 0 ? null : index });
   },
